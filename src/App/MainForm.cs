@@ -23,6 +23,12 @@ internal sealed class MainForm : Form
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 500 };
     private const int MaxRows = 500;
 
+    private const int CloudMode = 0, LocalAccurateMode = 2;
+    private readonly Button _cloudSettings = new() { Text = "雲端設定", AutoSize = true, Padding = new Padding(8, 4, 8, 4) };
+    private CloudKey? _cloudKey; // Decrypted key, kept in memory only until the program closes.
+    private CloudflareClient? _cloud;
+    private string _modeName = "cloud";
+
     private volatile string _languageCode = "auto";
     private CancellationTokenSource? _cts;
     private EngineSet? _engines;
@@ -47,7 +53,7 @@ internal sealed class MainForm : Form
         _language.Items.AddRange(Languages.Select(l => (object)l.Name).ToArray());
         _language.SelectedIndex = 0;
         _language.SelectedIndexChanged += (_, _) => _languageCode = Languages[_language.SelectedIndex].Code;
-        _mode.Items.AddRange(new object[] { "較快（建議舊電腦）", "高準確（非常慢）" });
+        _mode.Items.AddRange(new object[] { "雲端（Cloudflare 免費）", "本機較快", "本機高準確（非常慢）" });
         _mode.SelectedIndex = 0;
         // Fixed pixel widths cut text off on scaled displays, so measure the longest choice.
         foreach (var box in new[] { _language, _mode })
@@ -61,9 +67,10 @@ internal sealed class MainForm : Form
         {
             _start, _stop,
             new Label { Text = "影片語言", AutoSize = true, Margin = new Padding(14, 10, 2, 0) }, _language,
-            new Label { Text = "辨識模式", AutoSize = true, Margin = new Padding(14, 10, 2, 0) }, _mode,
-            _onTop,
+            new Label { Text = "模式", AutoSize = true, Margin = new Padding(14, 10, 2, 0) }, _mode,
+            _cloudSettings, _onTop,
         });
+        _cloudSettings.Click += (_, _) => OpenCloudSettings();
 
         _grid.Dock = DockStyle.Fill;
         _grid.ReadOnly = true;
@@ -89,7 +96,12 @@ internal sealed class MainForm : Form
         Controls.Add(_status);
         Controls.Add(bar);
 
-        _start.Click += (_, _) => _session = StartAsync();
+        _start.Click += (_, _) =>
+        {
+            // Dialogs are shown before the session starts, so Stop never has to close them.
+            if (_mode.SelectedIndex == CloudMode && !UnlockCloudKey()) return;
+            _session = StartAsync();
+        };
         _stop.Click += async (_, _) => await StopAsync();
         _timer.Tick += (_, _) => RefreshStatus();
         FormClosing += OnClosing;
@@ -105,6 +117,20 @@ internal sealed class MainForm : Form
     /// </summary>
     internal async Task RunUiTestAsync(Action<string> log)
     {
+        foreach (Form dialog in new Form[] { new CloudSettingsForm(), new PasswordForm() })
+        {
+            using (dialog)
+            {
+                dialog.Show(this);
+                Application.DoEvents();
+                var area = dialog.Controls[0];
+                foreach (Control c in area.Controls)
+                    if (c.Right > area.Width || c.Bottom > area.Height)
+                        throw new InvalidOperationException($"{dialog.Text}: control outside the window: {c.Text}");
+                log($"dialog fits: {dialog.Text} {dialog.ClientSize.Width}x{dialog.ClientSize.Height}");
+                dialog.Close();
+            }
+        }
         var session = _cts = new CancellationTokenSource();
         _stop.Enabled = true;
         _grid.Visible = true;
@@ -175,21 +201,86 @@ internal sealed class MainForm : Form
         log("Stop button clears subtitles and resets the window");
     }
 
-    private async Task StartAsync()
+    private void OpenCloudSettings()
     {
-        _start.Enabled = false;
-        _mode.Enabled = false;
-        _stop.Enabled = true;
+        using var dialog = new CloudSettingsForm();
+        dialog.ShowDialog(this);
+        if (dialog.SavedKey != null) _cloudKey = dialog.SavedKey;
+        if (dialog.KeyDeleted) _cloudKey = null;
+        if (dialog.CompareRequested && UnlockCloudKey()) _session = CompareAsync();
+    }
+
+    private bool UnlockCloudKey()
+    {
+        if (_cloudKey != null) return true;
+        if (!File.Exists(CloudStore.KeyFile))
+        {
+            OpenCloudSettings();
+            return _cloudKey != null;
+        }
+        using var dialog = new PasswordForm();
+        if (dialog.ShowDialog(this) == DialogResult.OK) _cloudKey = dialog.Key;
+        return _cloudKey != null;
+    }
+
+    private CloudflareClient NewCloudClient() =>
+        new(_cloudKey!.AccountId, _cloudKey.Token, new UsageGuard(CloudStore.UsageFile));
+
+    private void SetRunning(bool running)
+    {
+        _start.Enabled = _mode.Enabled = _cloudSettings.Enabled = !running;
+        _stop.Enabled = running;
+    }
+
+    private async Task CompareAsync()
+    {
+        SetRunning(true);
         var cts = _cts = new CancellationTokenSource();
         try
         {
-            var model = _mode.SelectedIndex == 1 ? AppPaths.AccurateModel : AppPaths.FastModel;
-            var engines = await EngineSet.StartAsync(model, s => _status.Text = s, cts.Token);
-            _engines = engines; // Stored first, so Stop can always close them.
-            cts.Token.ThrowIfCancellationRequested();
+            var file = await ModelCompare.RunAsync(NewCloudClient(), s => _status.Text = s, cts.Token);
+            _ = StopAsync("比較完成，報告在 logs\\model-compare.md");
+            MessageBox.Show(this, "比較完成。請把這個檔案傳回給我：\n" + file, "比較翻譯模型");
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception e)
+        {
+            _ = StopAsync("比較失敗");
+            MessageBox.Show(this, e.Message, "比較翻譯模型");
+        }
+    }
 
-            _pipeline = new Pipeline(new WhisperClient(engines.Whisper.Http),
-                new LlamaTranslator(engines.Llama.Http), () => _languageCode, ChineseText.ToTraditional);
+    private async Task StartAsync()
+    {
+        SetRunning(true);
+        _rows.Clear();
+        _grid.Rows.Clear();
+        var cts = _cts = new CancellationTokenSource();
+        try
+        {
+            if (_mode.SelectedIndex == CloudMode)
+            {
+                _modeName = "cloud";
+                var cloud = NewCloudClient();
+                cloud.Usage.Reserve(0); // Fails at once if today's allowance is already used up.
+                _cloud = cloud;
+                _pipeline = new Pipeline(new CloudSpeechRecognizer(cloud),
+                    new CloudTranslator(cloud, CloudStore.Model), () => _languageCode,
+                    ChineseText.ToTraditional, oneModelAtATime: false);
+            }
+            else
+            {
+                bool accurate = _mode.SelectedIndex == LocalAccurateMode;
+                _modeName = accurate ? "local-accurate" : "local-fast";
+                var model = accurate ? AppPaths.AccurateModel : AppPaths.FastModel;
+                var engines = await EngineSet.StartAsync(model, s => _status.Text = s, cts.Token);
+                _engines = engines; // Stored first, so Stop can always close them.
+                cts.Token.ThrowIfCancellationRequested();
+                _pipeline = new Pipeline(new WhisperClient(engines.Whisper.Http),
+                    new LlamaTranslator(engines.Llama.Http), () => _languageCode, ChineseText.ToTraditional);
+            }
+            // A cloud failure never switches to another service: the session just stops.
+            _pipeline.Fatal += reason => Post(() => StopWithReason(reason, cts));
             _pipeline.Updated += u => Post(() => Show(u, cts));
             _pipeline.Problem += p => Post(() => _note = p);
 
@@ -200,7 +291,7 @@ internal sealed class MainForm : Form
 
             Size = new Size(Width, Math.Max(Height, 620));
             _grid.Visible = true;
-            _note = _languageCode == "auto" ? "提示：知道影片語言時，在「影片語言」指定它，辨識會快很多。" : "";
+            _note = _modeName != "cloud" && _languageCode == "auto" ? "提示：知道影片語言時，在「影片語言」指定它，辨識會快很多。" : "";
             _lastDelay = 0;
             _timer.Start();
             RefreshStatus();
@@ -215,6 +306,14 @@ internal sealed class MainForm : Form
                 _ = StopAsync("無法開始，請看錯誤訊息");
             }
         }
+    }
+
+    private async void StopWithReason(string reason, CancellationTokenSource session)
+    {
+        if (session != _cts || _stopping) return;
+        // Subtitles already shown stay visible so they are not lost without warning.
+        await StopAsync("已停止：" + reason, keepSubtitles: true);
+        MessageBox.Show(this, reason, "翻譯已停止");
     }
 
     private void Post(Action action)
@@ -237,7 +336,7 @@ internal sealed class MainForm : Form
         {
             row.Cells[1].Value = u.Translation;
             _lastDelay = u.DelaySeconds;
-            PerformanceLog.Write(u, _languageCode, _mode.SelectedIndex == 1 ? "accurate" : "fast");
+            PerformanceLog.Write(u, _languageCode, _modeName);
         }
         while (_grid.Rows.Count > MaxRows)
         {
@@ -273,8 +372,8 @@ internal sealed class MainForm : Form
 
     private void RefreshStatus()
     {
-        if (_engines == null || _pipeline == null || _capture == null || _stopping) return;
-        if (_engines.Whisper.HasExited || _engines.Llama.HasExited)
+        if (_pipeline == null || _capture == null || _stopping) return;
+        if (_engines != null && (_engines.Whisper.HasExited || _engines.Llama.HasExited))
         {
             _ = StopAsync("辨識或翻譯引擎意外結束，請再按一次開始");
             return;
@@ -282,13 +381,17 @@ internal sealed class MainForm : Form
         var sound = _capture.Level > 0.003f ? "🔊 收到聲音" : "🔈 目前沒有聲音";
         var backlog = _pipeline.BacklogSeconds;
         var behind = backlog > 30 ? "　⚠ 跟不上影片，建議先暫停影片" : "";
-        var language = _languageCode == "auto" ? "語言：自動（較慢，建議指定）" : "語言：" + _language.Text;
+        var language = _languageCode == "auto" ? "語言：自動" : "語言：" + _language.Text;
+        var resource = _engines != null
+            ? string.Format(CultureInfo.InvariantCulture, "記憶體 {0:0.0} GB", _engines.MemoryBytes / 1073741824.0)
+            : string.Format(CultureInfo.InvariantCulture, "雲端用量（估計） {0:0}/{1:0}",
+                _cloud?.Usage.UsedToday ?? 0, UsageGuard.DailyCap);
         _status.Text = string.Format(CultureInfo.InvariantCulture,
-            language + "　{0}　待辨識 {1:0} 秒　最近一句延遲 {2:0} 秒　記憶體 {3:0.0} GB{4}\n{5}",
-            sound, backlog, _lastDelay, _engines.MemoryBytes / 1073741824.0, behind, _note);
+            "{0}　{1}　待辨識 {2:0} 秒　最近一句延遲 {3:0} 秒　{4}{5}\n{6}",
+            language, sound, backlog, _lastDelay, resource, behind, _note);
     }
 
-    private async Task StopAsync(string message = "已停止")
+    private async Task StopAsync(string message = "已停止", bool keepSubtitles = false)
     {
         if (_stopping || _cts == null) return;
         _stopping = true;
@@ -303,14 +406,17 @@ internal sealed class MainForm : Form
         _pipeline = null;
         _engines?.Dispose();
         _engines = null;
-        _rows.Clear();
-        _grid.Rows.Clear();
-        _grid.Visible = false;
-        if (WindowState == FormWindowState.Normal) Size = new Size(Width, MinimumSize.Height);
+        _cloud = null;
+        if (!keepSubtitles || _grid.Rows.Count == 0)
+        {
+            _rows.Clear();
+            _grid.Rows.Clear();
+            _grid.Visible = false;
+            if (WindowState == FormWindowState.Normal) Size = new Size(Width, MinimumSize.Height);
+        }
         _cts.Dispose();
         _cts = null;
-        _start.Enabled = true;
-        _mode.Enabled = true;
+        SetRunning(false);
         _status.Text = message;
         _stopping = false;
     }

@@ -1,7 +1,7 @@
 # VideoTranslator
 
 Windows live subtitles for whatever the PC is playing: original text and Traditional Chinese.
-Offline, portable (USB), built for an old CPU without AVX2.
+Portable (USB). Cloud mode (Cloudflare Workers AI free plan, needs the user's own token) or offline local mode for old CPUs without AVX2.
 
 **Status: test version.** Not yet verified on the target PC.
 

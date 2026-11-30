@@ -79,6 +79,8 @@ await Task.Delay(100);
 var stop = slow.DisposeAsync().AsTask();
 Check("stop cancels work in progress", await Task.WhenAny(stop, Task.Delay(3000)) == stop);
 
+await CloudTests.RunAsync(Check);
+
 return failures == 0 ? 0 : 1;
 
 class FakeAsr : ISpeechRecognizer

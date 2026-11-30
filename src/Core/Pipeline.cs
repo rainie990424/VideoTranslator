@@ -9,8 +9,8 @@ public sealed record SubtitleUpdate(
     double AudioSeconds, double AsrSeconds, double? TranslateSeconds, double DelaySeconds);
 
 /// <summary>
-/// Segments are recognised and translated strictly in order. Only one model runs at a
-/// time, because two 4-thread models on a 4-core CPU slow each other down.
+/// Segments are recognised and translated strictly in order. With local models only one
+/// runs at a time, because two 4-thread models on a 4-core CPU slow each other down.
 /// </summary>
 public sealed class Pipeline : IAsyncDisposable
 {
@@ -27,7 +27,8 @@ public sealed class Pipeline : IAsyncDisposable
     private readonly Func<string, string> _postProcess;
     private readonly Channel<Job> _audio = Channel.CreateUnbounded<Job>();
     private readonly Channel<Pending> _text = Channel.CreateUnbounded<Pending>();
-    private readonly SemaphoreSlim _cpu = new(1, 1);
+    private readonly SemaphoreSlim _cpu;
+    private int _failed;
     private readonly CancellationTokenSource _cts = new();
     private readonly Task _asrTask;
     private readonly Task _translateTask;
@@ -37,12 +38,15 @@ public sealed class Pipeline : IAsyncDisposable
 
     public event Action<SubtitleUpdate>? Updated;
     public event Action<string>? Problem;
+    /// <summary>Raised once when the whole session has to stop; nothing more is sent.</summary>
+    public event Action<string>? Fatal;
 
     public double BacklogSeconds { get { lock (_lock) return _backlogSeconds; } }
 
     public Pipeline(ISpeechRecognizer asr, ITranslator translator, Func<string> language,
-        Func<string, string>? postProcess = null)
+        Func<string, string>? postProcess = null, bool oneModelAtATime = true)
     {
+        _cpu = new SemaphoreSlim(oneModelAtATime ? 1 : 2);
         _asr = asr;
         _translator = translator;
         _language = language;
@@ -51,8 +55,16 @@ public sealed class Pipeline : IAsyncDisposable
         _translateTask = Task.Run(TranslateLoop);
     }
 
+    private void Fail(string reason)
+    {
+        if (Interlocked.Exchange(ref _failed, 1) != 0) return;
+        _cts.Cancel();
+        Fatal?.Invoke(reason);
+    }
+
     public void Enqueue(float[] samples)
     {
+        if (Volatile.Read(ref _failed) != 0) return;
         double seconds = samples.Length / (double)Wav.SampleRate;
         lock (_lock)
         {
@@ -113,6 +125,7 @@ public sealed class Pipeline : IAsyncDisposable
                     Updated?.Invoke(row);
                     _text.Writer.TryWrite(new Pending(row, job.Created));
                 }
+                catch (FatalServiceException e) { Fail(e.Message); break; }
                 catch (Exception e) when (!ct.IsCancellationRequested)
                 {
                     Problem?.Invoke("有一段聲音辨識失敗：" + e.Message);
@@ -166,6 +179,7 @@ public sealed class Pipeline : IAsyncDisposable
                     }
                     finally { _cpu.Release(); }
                 }
+                catch (FatalServiceException e) { Fail(e.Message); break; }
                 catch (Exception e) when (!ct.IsCancellationRequested)
                 {
                     Problem?.Invoke("有一句翻譯失敗：" + e.Message);
