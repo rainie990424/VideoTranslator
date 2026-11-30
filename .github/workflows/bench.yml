@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [msvc-avx, msvc-avx-openmp, clang-avx, mingw-avx, msvc-avx2-reference]
+        variant: [clang-avx]
     steps:
       - name: Build
         shell: bash
@@ -39,11 +39,10 @@ jobs:
           {
             echo "variant: ${{ matrix.variant }}"
             powershell -c "Get-CimInstance Win32_Processor | % { \$_.Name + ' cores=' + \$_.NumberOfCores + ' threads=' + \$_.NumberOfLogicalProcessors }"
-            for run in "small.bin 4" "small.bin 2" "turbo.bin 4" "turbo.bin 2"; do
-              set -- $run
-              echo "== model=$1 threads=$2"
-              timeout 900 $exe -m $1 -t $2 -l auto -f w/samples/jfk.wav 2>&1 | grep -E 'system_info|fallbacks|time =|-->|error' || echo "failed or timed out"
-            done
+            for m in small turbo; do for lang in auto en; do for ac in 0 768 640; do
+              echo "== model=$m lang=$lang audio_ctx=$ac"
+              timeout 600 $exe -m $m.bin -t 4 -l $lang -ac $ac -f w/samples/jfk.wav 2>&1 | grep -E 'fallbacks|encode time|total time|-->|error' || echo "failed or timed out"
+            done; done; done
           } | tee result.txt
       - name: Publish
         if: always()
