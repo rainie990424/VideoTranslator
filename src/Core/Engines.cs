@@ -39,11 +39,20 @@ public sealed class WhisperClient(HttpClient http) : ISpeechRecognizer
             { new StringContent("true"), "no_language_probabilities" },
             { new StringContent("false"), "translate" },
             { new StringContent("true"), "vad" },
+            { new StringContent(AudioContext(samples.Length).ToString()), "audio_ctx" },
         };
         using var response = await http.PostAsync("inference", form, ct);
         response.EnsureSuccessStatusCode();
         return Parse(await response.Content.ReadAsStringAsync(ct));
     }
+
+    /// <summary>
+    /// Whisper always computes a 30 second window (1500 units, 50 per second) unless told
+    /// otherwise. A shorter window is much faster. 768 is the smallest value used, because
+    /// smaller windows have not been tested well enough.
+    /// </summary>
+    public static int AudioContext(int sampleCount) =>
+        Math.Clamp((int)Math.Ceiling(sampleCount * 50.0 / Wav.SampleRate) + 128, 768, 1500);
 
     public static Transcript Parse(string json)
     {

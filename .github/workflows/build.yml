@@ -54,23 +54,23 @@ jobs:
       - name: Build engines for old CPUs
         if: steps.engines.outputs.cache-hit != 'true'
         shell: bash
-        # MSVC only turns F16C on together with AVX2. Without this define the engines
-        # convert 16-bit floats in plain code, which is many times slower.
+        # Built with Clang: in the cloud comparison its AVX-only code was about 30% faster
+        # than MSVC's. The i5-3470 has F16C, which has to be switched on explicitly.
         env:
-          CFLAGS: -D__F16C__
-          CXXFLAGS: -D__F16C__
+          CFLAGS: -D__F16C__ -mf16c
+          CXXFLAGS: -D__F16C__ -mf16c
         run: |
           set -o pipefail
           mkdir -p engine-out/licenses
           {
             git clone --depth 1 --branch $WHISPER_TAG https://github.com/ggml-org/whisper.cpp ../whisper
-            cmake -S ../whisper -B ../whisper/build -A x64 $CPU_FLAGS -DWHISPER_BUILD_TESTS=OFF
+            cmake -S ../whisper -B ../whisper/build -A x64 -T ClangCL $CPU_FLAGS -DWHISPER_BUILD_TESTS=OFF
             cmake --build ../whisper/build --config Release --target whisper-server --parallel
             cp ../whisper/build/bin/Release/whisper-server.exe engine-out/
             cp ../whisper/LICENSE engine-out/licenses/whisper.cpp-LICENSE.txt
 
             git clone --depth 1 --branch $LLAMA_TAG https://github.com/ggml-org/llama.cpp ../llama
-            cmake -S ../llama -B ../llama/build -A x64 $CPU_FLAGS -DLLAMA_BUILD_TESTS=OFF \
+            cmake -S ../llama -B ../llama/build -A x64 -T ClangCL $CPU_FLAGS -DLLAMA_BUILD_TESTS=OFF \
               -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_OPENSSL=OFF -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF
             cmake --build ../llama/build --config Release --target llama-server --parallel
             cp ../llama/build/bin/Release/llama-server.exe engine-out/

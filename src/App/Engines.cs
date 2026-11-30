@@ -22,7 +22,7 @@ internal sealed class EngineSet : IDisposable
         var whisper = await EngineProcess.StartAsync(AppPaths.WhisperExe, new[]
         {
             "-m", asrModel, "-t", threads, "-l", "auto",
-            "--vad", "-vm", AppPaths.VadModel,
+            "-bs", "5", "--vad", "-vm", AppPaths.VadModel,
         }, "", ct);
         try
         {

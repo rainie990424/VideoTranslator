@@ -47,12 +47,13 @@ internal static class SelfTest
                         if (features.Contains("AVX2 = 1") || features.Contains("FMA = 1") || features.Contains("BMI2 = 1"))
                         { ok = false; Log("FAIL: an engine uses instructions the i5-3470 does not have"); }
                     var translator = new LlamaTranslator(engines.Llama.Http);
-                    foreach (var wav in Directory.GetFiles(dataDir, "*.wav").Order())
+                    foreach (var language in new[] { "auto", "en" })
+                    foreach (var wav in Directory.GetFiles(dataDir, "en-*.wav").Order())
                     {
                         var rows = new List<SubtitleUpdate>();
                         var problems = new List<string>();
                         await using var pipeline = new Pipeline(new WhisperClient(engines.Whisper.Http),
-                            translator, () => "auto", ChineseText.ToTraditional);
+                            translator, () => language, ChineseText.ToTraditional);
                         pipeline.Updated += u => { if (u.Translation != null) lock (rows) rows.Add(u); };
                         pipeline.Problem += p => { lock (problems) problems.Add(p); };
                         var segmenter = new Segmenter();
@@ -60,7 +61,7 @@ internal static class SelfTest
                         segmenter.Add(Wav.Decode(await File.ReadAllBytesAsync(wav, ct)));
                         segmenter.Flush();
                         await pipeline.CompleteAsync().WaitAsync(ct);
-                        Log($"### Audio: {Path.GetFileName(wav)}");
+                        Log($"### Audio: {Path.GetFileName(wav)} (language setting: {language})");
                         foreach (var r in rows)
                             Log($"- [{r.Language}] audio {r.AudioSeconds:0.0}s, asr {r.AsrSeconds:0.0}s, translate {r.TranslateSeconds:0.0}s\n  - {r.Original}\n  - {r.Translation}");
                         foreach (var p in problems) Log("- PROBLEM: " + p);

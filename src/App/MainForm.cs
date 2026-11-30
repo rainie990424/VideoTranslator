@@ -47,7 +47,7 @@ internal sealed class MainForm : Form
         _language.Items.AddRange(Languages.Select(l => (object)l.Name).ToArray());
         _language.SelectedIndex = 0;
         _language.SelectedIndexChanged += (_, _) => _languageCode = Languages[_language.SelectedIndex].Code;
-        _mode.Items.AddRange(new object[] { "高準確（較慢）", "較快（準確度較低）" });
+        _mode.Items.AddRange(new object[] { "較快（建議舊電腦）", "高準確（非常慢）" });
         _mode.SelectedIndex = 0;
         _onTop.CheckedChanged += (_, _) => TopMost = _onTop.Checked;
         bar.Controls.AddRange(new Control[]
@@ -93,7 +93,7 @@ internal sealed class MainForm : Form
         var cts = _cts = new CancellationTokenSource();
         try
         {
-            var model = _mode.SelectedIndex == 0 ? AppPaths.AccurateModel : AppPaths.FastModel;
+            var model = _mode.SelectedIndex == 1 ? AppPaths.AccurateModel : AppPaths.FastModel;
             var engines = await EngineSet.StartAsync(model, s => _status.Text = s, cts.Token);
             _engines = engines; // Stored first, so Stop can always close them.
             cts.Token.ThrowIfCancellationRequested();
@@ -110,7 +110,7 @@ internal sealed class MainForm : Form
 
             Size = new Size(Width, Math.Max(Height, 620));
             _grid.Visible = true;
-            _note = "";
+            _note = _languageCode == "auto" ? "提示：知道影片語言時，在「影片語言」指定它，辨識會快很多。" : "";
             _lastDelay = 0;
             _timer.Start();
             RefreshStatus();

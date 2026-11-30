@@ -39,6 +39,10 @@ Check("decoder loop collapsed", TextTools.CleanTranscript(string.Concat(Enumerab
 Check("normal repetition kept", TextTools.CleanTranscript("no no no") == "no no no");
 Check("whisper json", WhisperClient.Parse("{\"text\":\"สวัสดี\",\"language\":\"th\"}") == new Transcript("สวัสดี", "th"));
 
+Check("short audio uses the smaller window", WhisperClient.AudioContext(11 * 16000) == 768);
+Check("long audio keeps enough window", WhisperClient.AudioContext(20 * 16000) == 1128
+    && WhisperClient.AudioContext(40 * 16000) == 1500);
+
 var rows = new List<SubtitleUpdate>();
 await using (var pipeline = new Pipeline(new FakeAsr(), new FakeTranslator(), () => "auto"))
 {
