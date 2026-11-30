@@ -1,0 +1,50 @@
+variant: msvc-avx2-reference
+AMD EPYC 7763 64-Core Processor                 cores=2 threads=4
+== model=small.bin threads=4
+system_info: n_threads = 4 / 4 | WHISPER : VITISAI = 0 | COREML = 0 | OPENVINO = 0 | CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | AVX2 = 1 | F16C = 1 | FMA = 1 | BMI2 = 1 | REPACK = 1 | 
+[00:00:00.000 --> 00:00:11.000]   And so my fellow Americans, ask not what your country can do for you, ask what you can do for your country.
+whisper_print_timings:     load time =   147.04 ms
+whisper_print_timings:     fallbacks =   0 p /   0 h
+whisper_print_timings:      mel time =    12.60 ms
+whisper_print_timings:   sample time =   106.17 ms /   140 runs (     0.76 ms per run)
+whisper_print_timings:   encode time = 13025.63 ms /     2 runs (  6512.81 ms per run)
+whisper_print_timings:   decode time =    68.54 ms /     1 runs (    68.54 ms per run)
+whisper_print_timings:   batchd time =  1478.05 ms /   138 runs (    10.71 ms per run)
+whisper_print_timings:   prompt time =     0.00 ms /     1 runs (     0.00 ms per run)
+whisper_print_timings:    total time = 14873.80 ms
+== model=small.bin threads=2
+system_info: n_threads = 2 / 4 | WHISPER : VITISAI = 0 | COREML = 0 | OPENVINO = 0 | CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | AVX2 = 1 | F16C = 1 | FMA = 1 | BMI2 = 1 | REPACK = 1 | 
+[00:00:00.000 --> 00:00:11.000]   And so my fellow Americans, ask not what your country can do for you, ask what you can do for your country.
+whisper_print_timings:     load time =   151.99 ms
+whisper_print_timings:     fallbacks =   0 p /   0 h
+whisper_print_timings:      mel time =    13.58 ms
+whisper_print_timings:   sample time =    92.90 ms /   140 runs (     0.66 ms per run)
+whisper_print_timings:   encode time = 16095.14 ms /     2 runs (  8047.57 ms per run)
+whisper_print_timings:   decode time =    18.89 ms /     1 runs (    18.89 ms per run)
+whisper_print_timings:   batchd time =  1751.05 ms /   138 runs (    12.69 ms per run)
+whisper_print_timings:   prompt time =     0.00 ms /     1 runs (     0.00 ms per run)
+whisper_print_timings:    total time = 18159.04 ms
+== model=turbo.bin threads=4
+system_info: n_threads = 4 / 4 | WHISPER : VITISAI = 0 | COREML = 0 | OPENVINO = 0 | CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | AVX2 = 1 | F16C = 1 | FMA = 1 | BMI2 = 1 | REPACK = 1 | 
+[00:00:00.000 --> 00:00:10.400]   And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.
+whisper_print_timings:     load time =   374.00 ms
+whisper_print_timings:     fallbacks =   0 p /   0 h
+whisper_print_timings:      mel time =    14.76 ms
+whisper_print_timings:   sample time =   104.86 ms /   137 runs (     0.77 ms per run)
+whisper_print_timings:   encode time = 66355.72 ms /     2 runs ( 33177.86 ms per run)
+whisper_print_timings:   decode time =    13.70 ms /     1 runs (    13.70 ms per run)
+whisper_print_timings:   batchd time =  1120.40 ms /   135 runs (     8.30 ms per run)
+whisper_print_timings:   prompt time =     0.00 ms /     1 runs (     0.00 ms per run)
+whisper_print_timings:    total time = 68010.02 ms
+== model=turbo.bin threads=2
+system_info: n_threads = 2 / 4 | WHISPER : VITISAI = 0 | COREML = 0 | OPENVINO = 0 | CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | AVX2 = 1 | F16C = 1 | FMA = 1 | BMI2 = 1 | REPACK = 1 | 
+[00:00:00.000 --> 00:00:10.400]   And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.
+whisper_print_timings:     load time =   378.32 ms
+whisper_print_timings:     fallbacks =   0 p /   0 h
+whisper_print_timings:      mel time =    16.21 ms
+whisper_print_timings:   sample time =    88.64 ms /   137 runs (     0.65 ms per run)
+whisper_print_timings:   encode time = 84603.93 ms /     2 runs ( 42301.96 ms per run)
+whisper_print_timings:   decode time =    14.52 ms /     1 runs (    14.52 ms per run)
+whisper_print_timings:   batchd time =  1289.61 ms /   135 runs (     9.55 ms per run)
+whisper_print_timings:   prompt time =     0.00 ms /     1 runs (     0.00 ms per run)
+whisper_print_timings:    total time = 86416.93 ms
