@@ -133,6 +133,14 @@ jobs:
           "Window smoke test: running, title '$title'" | Tee-Object -FilePath window-report.txt
           Stop-Process -Id $p.Id -Force
 
+      - name: Window test (subtitles and Stop button)
+        shell: pwsh
+        run: |
+          $p = Start-Process dist\VideoTranslator\VideoTranslator.exe -ArgumentList "--uitest", "$PWD\ui-report.txt" -PassThru
+          if (-not $p.WaitForExit(180000)) { Stop-Process -Id $p.Id -Force; throw "window test timed out" }
+          Get-Content ui-report.txt -Encoding utf8
+          exit $p.ExitCode
+
       - name: Upload portable ZIP
         uses: actions/upload-artifact@v4
         with:
@@ -155,7 +163,7 @@ jobs:
           for f in core-tests.log app-build.log engine-build.log models.log; do
             [ -f $f ] && tail -n 150 $f > ../results/$f
           done
-          for f in engine-out/cpu-flags.txt model-report.md selftest-report.md crash-report.txt window-report.txt file-list.txt; do
+          for f in engine-out/cpu-flags.txt model-report.md selftest-report.md crash-report.txt window-report.txt ui-report.txt file-list.txt; do
             [ -f $f ] && cp $f ../results/
           done
           cd ../results

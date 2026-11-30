@@ -1,4 +1,4 @@
-VideoTranslator（測試版 0.1.0）
+VideoTranslator（測試版 0.1.1）
 
 【怎麼使用】
 1. 把整個 ZIP 解壓縮到 USB 隨身碟（不要在 ZIP 裡面直接執行）。
@@ -16,4 +16,4 @@ VideoTranslator（測試版 0.1.0）
   只有在 ZIP 是從你自己的 GitHub 專案下載時，才按「其他資訊」→「仍要執行」。
 
 【隱私】
-辨識和翻譯都在這台電腦上進行。logs\performance.csv 只記錄時間、語言代碼和秒數，不記錄說話內容。
+辨識和翻譯都在這台電腦上進行。logs\performance-v2.csv 只記錄時間、語言、模式和秒數，不記錄說話內容。

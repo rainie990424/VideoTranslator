@@ -85,6 +85,64 @@ internal sealed class MainForm : Form
         FormClosing += OnClosing;
     }
 
+    /// <summary>
+    /// Cloud test of the real window without engines: adds subtitles the way the pipeline
+    /// does, in several window states, then presses Stop. Throws if anything goes wrong.
+    /// </summary>
+    internal async Task RunUiTestAsync(Action<string> log)
+    {
+        var session = _cts = new CancellationTokenSource();
+        _stop.Enabled = true;
+        _grid.Visible = true;
+        int id = 0;
+        void Add(int count, string text)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                var row = new SubtitleUpdate(++id, text + " " + id, "english", null, 3, 1, null, 1);
+                Show(row, session);
+                Application.DoEvents();
+                Show(row with { Translation = "翻譯 " + id + " " + text, TranslateSeconds = 1 }, session);
+                Application.DoEvents();
+            }
+        }
+        void RequireNewestVisible(string state)
+        {
+            if (!_grid.Rows[^1].Displayed) throw new InvalidOperationException("newest subtitle not visible: " + state);
+            log("newest subtitle visible: " + state);
+        }
+
+        Size = new Size(980, 620);
+        Add(1, "first");
+        RequireNewestVisible("first row (crashed in 0.1.0)");
+        Add(30, "short");
+        RequireNewestVisible("many rows");
+        Add(10, string.Concat(Enumerable.Repeat("a very long subtitle that wraps ", 8)));
+        RequireNewestVisible("long wrapped rows");
+        Size = MinimumSize;
+        Add(3, "tiny window");
+        Size = new Size(980, 620);
+        Add(2, string.Concat(Enumerable.Repeat("one row taller than the window ", 80)));
+        WindowState = FormWindowState.Minimized;
+        Add(3, "minimised");
+        WindowState = FormWindowState.Normal;
+        Application.DoEvents();
+        _grid.FirstDisplayedScrollingRowIndex = 0;
+        Add(1, "while reading old lines");
+        if (_grid.FirstDisplayedScrollingRowIndex != 0) throw new InvalidOperationException("view jumped while reading");
+        log("view stays while reading older lines");
+        _grid.FirstDisplayedScrollingRowIndex = _grid.Rows.Count - 1;
+        Add(MaxRows + 5, "trim");
+        if (_grid.Rows.Count > MaxRows) throw new InvalidOperationException("old rows not removed");
+        log("row limit works");
+
+        _stop.PerformClick();
+        for (int i = 0; i < 100 && _cts != null; i++) await Task.Delay(50);
+        if (_cts != null || _grid.Rows.Count != 0 || _grid.Visible || !_start.Enabled)
+            throw new InvalidOperationException("Stop did not reset the window");
+        log("Stop button clears subtitles and resets the window");
+    }
+
     private async Task StartAsync()
     {
         _start.Enabled = false;
@@ -135,7 +193,8 @@ internal sealed class MainForm : Form
     private void Show(SubtitleUpdate u, CancellationTokenSource session)
     {
         if (session != _cts || session.IsCancellationRequested) return;
-        bool atBottom = _grid.Rows.Count == 0
+        // Hidden or minimised windows report no row as displayed, so treat that as "at the bottom".
+        bool atBottom = _grid.Rows.Count == 0 || _grid.DisplayedRowCount(true) == 0
             || _grid.Rows[^1].Displayed;
         if (!_rows.TryGetValue(u.Id, out var row))
         {
@@ -146,7 +205,7 @@ internal sealed class MainForm : Form
         {
             row.Cells[1].Value = u.Translation;
             _lastDelay = u.DelaySeconds;
-            PerformanceLog.Write(u);
+            PerformanceLog.Write(u, _languageCode, _mode.SelectedIndex == 1 ? "accurate" : "fast");
         }
         while (_grid.Rows.Count > MaxRows)
         {
@@ -156,9 +215,28 @@ internal sealed class MainForm : Form
         }
         _grid.ClearSelection();
         // Do not jump while the user is reading older lines.
-        if (atBottom && _grid.Rows.Count > 0 && _grid.DisplayedRowCount(false) > 0)
-            _grid.FirstDisplayedScrollingRowIndex =
-                Math.Max(0, _grid.Rows.Count - Math.Max(1, _grid.DisplayedRowCount(false)) + 1);
+        if (atBottom) ScrollToBottom();
+    }
+
+    /// <summary>
+    /// Scrolls so that the newest row is fully visible. The index always stays inside the
+    /// list: version 0.1.0 could go one past the end and crash on the first subtitle.
+    /// </summary>
+    private void ScrollToBottom()
+    {
+        if (_grid.Rows.Count == 0) return;
+        int space = _grid.ClientSize.Height - _grid.ColumnHeadersHeight;
+        if (space <= 0) return; // Window minimised or too small to show any row.
+        int first = _grid.Rows.Count - 1;
+        int used = _grid.Rows[first].GetPreferredHeight(first, DataGridViewAutoSizeRowMode.AllCells, true);
+        while (first > 0)
+        {
+            int height = _grid.Rows[first - 1].GetPreferredHeight(first - 1, DataGridViewAutoSizeRowMode.AllCells, true);
+            if (used + height > space) break;
+            used += height;
+            first--;
+        }
+        _grid.FirstDisplayedScrollingRowIndex = first;
     }
 
     private void RefreshStatus()
@@ -172,8 +250,9 @@ internal sealed class MainForm : Form
         var sound = _capture.Level > 0.003f ? "🔊 收到聲音" : "🔈 目前沒有聲音";
         var backlog = _pipeline.BacklogSeconds;
         var behind = backlog > 30 ? "　⚠ 跟不上影片，建議先暫停影片" : "";
+        var language = _languageCode == "auto" ? "語言：自動（較慢，建議指定）" : "語言：" + _language.Text;
         _status.Text = string.Format(CultureInfo.InvariantCulture,
-            "翻譯中　{0}　待辨識 {1:0} 秒　最近一句延遲 {2:0} 秒　記憶體 {3:0.0} GB{4}\n{5}",
+            language + "　{0}　待辨識 {1:0} 秒　最近一句延遲 {2:0} 秒　記憶體 {3:0.0} GB{4}\n{5}",
             sound, backlog, _lastDelay, _engines.MemoryBytes / 1073741824.0, behind, _note);
     }
 

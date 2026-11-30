@@ -43,16 +43,35 @@ Check("short audio uses the smaller window", WhisperClient.AudioContext(11 * 160
 Check("long audio keeps enough window", WhisperClient.AudioContext(20 * 16000) == 1128
     && WhisperClient.AudioContext(40 * 16000) == 1500);
 
-var rows = new List<SubtitleUpdate>();
-await using (var pipeline = new Pipeline(new FakeAsr(), new FakeTranslator(), () => "auto"))
+static async Task<List<SubtitleUpdate>> RunPipeline(ISpeechRecognizer asr, Action<Pipeline> feed, Action? release = null)
 {
+    var rows = new List<SubtitleUpdate>();
+    await using var pipeline = new Pipeline(asr, new FakeTranslator(), () => "auto");
     pipeline.Updated += r => { lock (rows) rows.Add(r); };
-    for (int i = 1; i <= 5; i++) pipeline.Enqueue(Tone(i));
+    feed(pipeline);
+    release?.Invoke();
     await pipeline.CompleteAsync();
+    if (pipeline.BacklogSeconds > 0.001) throw new Exception("backlog not cleared");
+    return rows.Where(r => r.Translation != null).ToList();
 }
-var done = rows.Where(r => r.Translation != null).ToList();
-Check("pipeline keeps order and pairing", done.Select(r => r.Id).SequenceEqual(new[] { 1, 2, 3, 4, 5 })
+
+// Pieces too long to merge stay separate and in order.
+var done = await RunPipeline(new FakeAsr(), p => { for (int i = 0; i < 5; i++) p.Enqueue(Tone(7 + i)); });
+Check("pipeline keeps order and pairing",
+    done.Select(r => r.Original).SequenceEqual(new[] { "line 7", "line 8", "line 9", "line 10", "line 11" })
     && done.All(r => r.Translation == "zh:" + r.Original));
+
+// While the recogniser is busy, waiting short pieces are joined up to 12.8 seconds.
+var gated = new GatedAsr();
+var merged = await RunPipeline(gated, p =>
+{
+    p.Enqueue(Tone(1));
+    gated.Started.Task.Wait(5000);
+    for (int i = 0; i < 6; i++) p.Enqueue(Tone(3));
+}, () => gated.Release.SetResult());
+Check("waiting short pieces are merged without loss",
+    merged.Select(r => r.Original).SequenceEqual(new[] { "line 1", "line 12", "line 6" })
+    && Math.Abs(merged.Sum(r => r.AudioSeconds) - 19) < 0.001);
 
 var slow = new Pipeline(new SlowAsr(), new FakeTranslator(), () => "auto");
 slow.Enqueue(Tone(1));
@@ -66,6 +85,17 @@ class FakeAsr : ISpeechRecognizer
 {
     public Task<Transcript> TranscribeAsync(float[] s, string l, CancellationToken ct) =>
         Task.FromResult(new Transcript($"line {s.Length / 16000}", "en"));
+}
+class GatedAsr : ISpeechRecognizer
+{
+    public readonly TaskCompletionSource Started = new();
+    public readonly TaskCompletionSource Release = new();
+    public async Task<Transcript> TranscribeAsync(float[] s, string l, CancellationToken ct)
+    {
+        Started.TrySetResult();
+        await Release.Task.WaitAsync(ct);
+        return new Transcript($"line {s.Length / 16000}", "en");
+    }
 }
 class SlowAsr : ISpeechRecognizer
 {

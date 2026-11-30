@@ -15,6 +15,8 @@ public sealed record SubtitleUpdate(
 public sealed class Pipeline : IAsyncDisposable
 {
     private const double MaxBacklogSeconds = 600;
+    /// <summary>Longest audio that still fits Whisper's smaller window (see AudioContext).</summary>
+    private const int MaxMergedSamples = (int)(12.8 * Wav.SampleRate);
 
     private sealed record Job(int Id, float[] Samples, long Created);
     private sealed record Pending(SubtitleUpdate Row, long Created);
@@ -81,7 +83,8 @@ public sealed class Pipeline : IAsyncDisposable
         {
             await foreach (var job in _audio.Reader.ReadAllAsync(ct))
             {
-                double seconds = job.Samples.Length / (double)Wav.SampleRate;
+                var samples = job.Samples;
+                double seconds = samples.Length / (double)Wav.SampleRate;
                 try
                 {
                     Transcript result;
@@ -89,8 +92,12 @@ public sealed class Pipeline : IAsyncDisposable
                     await _cpu.WaitAsync(ct);
                     try
                     {
+                        // Recognising 3 seconds costs about as much as 12, so short pieces that
+                        // queued up while we were busy are recognised together.
+                        samples = MergeWaiting(samples);
+                        seconds = samples.Length / (double)Wav.SampleRate;
                         watch.Start();
-                        result = await _asr.TranscribeAsync(job.Samples, _language(), ct);
+                        result = await _asr.TranscribeAsync(samples, _language(), ct);
                     }
                     finally { _cpu.Release(); }
 
@@ -115,6 +122,27 @@ public sealed class Pipeline : IAsyncDisposable
         }
         catch (OperationCanceledException) { }
         finally { _text.Writer.TryComplete(); }
+    }
+
+    private float[] MergeWaiting(float[] first)
+    {
+        var parts = new List<float[]> { first };
+        int length = first.Length;
+        while (_audio.Reader.TryPeek(out var next) && length + next.Samples.Length <= MaxMergedSamples
+               && _audio.Reader.TryRead(out next))
+        {
+            parts.Add(next.Samples);
+            length += next.Samples.Length;
+        }
+        if (parts.Count == 1) return first;
+        var merged = new float[length];
+        int at = 0;
+        foreach (var part in parts)
+        {
+            part.CopyTo(merged, at);
+            at += part.Length;
+        }
+        return merged;
     }
 
     private async Task TranslateLoop()
