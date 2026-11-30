@@ -1,0 +1,64 @@
+variant: clang-avx
+AMD EPYC 7763 64-Core Processor                 cores=2 threads=4
+== model=small lang=auto audio_ctx=0
+[00:00:00.000 --> 00:00:11.000]   And so my fellow Americans, ask not what your country can do for you, ask what you can do for your country.
+whisper_print_timings:     fallbacks =   0 p /   0 h
+whisper_print_timings:   encode time = 18434.11 ms /     2 runs (  9217.05 ms per run)
+whisper_print_timings:    total time = 20470.66 ms
+== model=small lang=auto audio_ctx=768
+[00:00:00.000 --> 00:00:11.000]   And so my fellow Americans, ask not what your country can do for you, ask what you can do for your country.
+whisper_print_timings:     fallbacks =   0 p /   0 h
+whisper_print_timings:   encode time = 13771.50 ms /     2 runs (  6885.75 ms per run)
+whisper_print_timings:    total time = 15573.29 ms
+== model=small lang=auto audio_ctx=640
+[00:00:00.000 --> 00:00:09.000]   And so, my fellow Americans, ask not what your country can do for you, ask what you
+[00:00:09.000 --> 00:00:11.000]   can do for your country.
+whisper_print_timings:     fallbacks =   0 p /   0 h
+whisper_print_timings:   encode time = 12859.30 ms /     2 runs (  6429.65 ms per run)
+whisper_print_timings:    total time = 14601.83 ms
+== model=small lang=en audio_ctx=0
+[00:00:00.000 --> 00:00:11.000]   And so my fellow Americans, ask not what your country can do for you, ask what you can do for your country.
+whisper_print_timings:     fallbacks =   0 p /   0 h
+whisper_print_timings:   encode time =  9328.61 ms /     1 runs (  9328.61 ms per run)
+whisper_print_timings:    total time = 11331.51 ms
+== model=small lang=en audio_ctx=768
+[00:00:00.000 --> 00:00:11.000]   And so my fellow Americans, ask not what your country can do for you, ask what you can do for your country.
+whisper_print_timings:     fallbacks =   0 p /   0 h
+whisper_print_timings:   encode time =  4562.08 ms /     1 runs (  4562.08 ms per run)
+whisper_print_timings:    total time =  6331.75 ms
+== model=small lang=en audio_ctx=640
+[00:00:00.000 --> 00:00:09.000]   And so, my fellow Americans, ask not what your country can do for you, ask what you
+[00:00:09.000 --> 00:00:11.000]   can do for your country.
+whisper_print_timings:     fallbacks =   0 p /   0 h
+whisper_print_timings:   encode time =  3684.55 ms /     1 runs (  3684.55 ms per run)
+whisper_print_timings:    total time =  5392.83 ms
+== model=turbo lang=auto audio_ctx=0
+[00:00:00.000 --> 00:00:10.400]   And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.
+whisper_print_timings:     fallbacks =   0 p /   0 h
+whisper_print_timings:   encode time = 116162.09 ms /     2 runs ( 58081.04 ms per run)
+whisper_print_timings:    total time = 118317.13 ms
+== model=turbo lang=auto audio_ctx=768
+[00:00:00.000 --> 00:00:11.000]   And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.
+whisper_print_timings:     fallbacks =   0 p /   0 h
+whisper_print_timings:   encode time = 86768.54 ms /     2 runs ( 43384.27 ms per run)
+whisper_print_timings:    total time = 88890.19 ms
+== model=turbo lang=auto audio_ctx=640
+[00:00:00.000 --> 00:00:11.000]   And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.
+whisper_print_timings:     fallbacks =   0 p /   0 h
+whisper_print_timings:   encode time = 81846.88 ms /     2 runs ( 40923.44 ms per run)
+whisper_print_timings:    total time = 83785.17 ms
+== model=turbo lang=en audio_ctx=0
+[00:00:00.000 --> 00:00:10.400]   And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.
+whisper_print_timings:     fallbacks =   0 p /   0 h
+whisper_print_timings:   encode time = 58143.44 ms /     1 runs ( 58143.44 ms per run)
+whisper_print_timings:    total time = 60293.19 ms
+== model=turbo lang=en audio_ctx=768
+[00:00:00.000 --> 00:00:11.000]   And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.
+whisper_print_timings:     fallbacks =   0 p /   0 h
+whisper_print_timings:   encode time = 28573.54 ms /     1 runs ( 28573.54 ms per run)
+whisper_print_timings:    total time = 30646.08 ms
+== model=turbo lang=en audio_ctx=640
+[00:00:00.000 --> 00:00:11.000]   And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.
+whisper_print_timings:     fallbacks =   0 p /   0 h
+whisper_print_timings:   encode time = 23950.14 ms /     1 runs ( 23950.14 ms per run)
+whisper_print_timings:    total time = 25869.48 ms
