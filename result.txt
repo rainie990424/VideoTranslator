@@ -1,0 +1,50 @@
+variant: msvc-avx-openmp
+AMD EPYC 9V74 80-Core Processor                 cores=2 threads=4
+== model=small.bin threads=4
+system_info: n_threads = 4 / 4 | WHISPER : VITISAI = 0 | COREML = 0 | OPENVINO = 0 | CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | F16C = 1 | OPENMP = 1 | REPACK = 1 | 
+[00:00:00.000 --> 00:00:11.000]   And so my fellow Americans, ask not what your country can do for you, ask what you can do for your country.
+whisper_print_timings:     load time =   131.06 ms
+whisper_print_timings:     fallbacks =   0 p /   0 h
+whisper_print_timings:      mel time =    10.42 ms
+whisper_print_timings:   sample time =    96.74 ms /   142 runs (     0.68 ms per run)
+whisper_print_timings:   encode time = 17759.73 ms /     2 runs (  8879.87 ms per run)
+whisper_print_timings:   decode time =    17.71 ms /     1 runs (    17.71 ms per run)
+whisper_print_timings:   batchd time =  1638.27 ms /   140 runs (    11.70 ms per run)
+whisper_print_timings:   prompt time =     0.00 ms /     1 runs (     0.00 ms per run)
+whisper_print_timings:    total time = 19688.27 ms
+== model=small.bin threads=2
+system_info: n_threads = 2 / 4 | WHISPER : VITISAI = 0 | COREML = 0 | OPENVINO = 0 | CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | F16C = 1 | OPENMP = 1 | REPACK = 1 | 
+[00:00:00.000 --> 00:00:11.000]   And so my fellow Americans, ask not what your country can do for you, ask what you can do for your country.
+whisper_print_timings:     load time =   136.66 ms
+whisper_print_timings:     fallbacks =   0 p /   0 h
+whisper_print_timings:      mel time =    17.56 ms
+whisper_print_timings:   sample time =    94.49 ms /   142 runs (     0.67 ms per run)
+whisper_print_timings:   encode time = 23119.60 ms /     2 runs ( 11559.80 ms per run)
+whisper_print_timings:   decode time =    20.86 ms /     1 runs (    20.86 ms per run)
+whisper_print_timings:   batchd time =  2002.70 ms /   140 runs (    14.30 ms per run)
+whisper_print_timings:   prompt time =     0.00 ms /     1 runs (     0.00 ms per run)
+whisper_print_timings:    total time = 25440.46 ms
+== model=turbo.bin threads=4
+system_info: n_threads = 4 / 4 | WHISPER : VITISAI = 0 | COREML = 0 | OPENVINO = 0 | CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | F16C = 1 | OPENMP = 1 | REPACK = 1 | 
+[00:00:00.000 --> 00:00:10.400]   And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.
+whisper_print_timings:     load time =   343.03 ms
+whisper_print_timings:     fallbacks =   0 p /   0 h
+whisper_print_timings:      mel time =    12.59 ms
+whisper_print_timings:   sample time =    99.48 ms /   141 runs (     0.71 ms per run)
+whisper_print_timings:   encode time = 115865.96 ms /     2 runs ( 57932.98 ms per run)
+whisper_print_timings:   decode time =    14.97 ms /     1 runs (    14.97 ms per run)
+whisper_print_timings:   batchd time =  1604.20 ms /   139 runs (    11.54 ms per run)
+whisper_print_timings:   prompt time =     0.00 ms /     1 runs (     0.00 ms per run)
+whisper_print_timings:    total time = 117967.02 ms
+== model=turbo.bin threads=2
+system_info: n_threads = 2 / 4 | WHISPER : VITISAI = 0 | COREML = 0 | OPENVINO = 0 | CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | F16C = 1 | OPENMP = 1 | REPACK = 1 | 
+[00:00:00.000 --> 00:00:10.400]   And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.
+whisper_print_timings:     load time =   351.43 ms
+whisper_print_timings:     fallbacks =   0 p /   0 h
+whisper_print_timings:      mel time =    14.13 ms
+whisper_print_timings:   sample time =    90.68 ms /   141 runs (     0.64 ms per run)
+whisper_print_timings:   encode time = 146362.97 ms /     2 runs ( 73181.48 ms per run)
+whisper_print_timings:   decode time =    28.07 ms /     1 runs (    28.07 ms per run)
+whisper_print_timings:   batchd time =  1957.32 ms /   139 runs (    14.08 ms per run)
+whisper_print_timings:   prompt time =     0.00 ms /     1 runs (     0.00 ms per run)
+whisper_print_timings:    total time = 148830.62 ms
