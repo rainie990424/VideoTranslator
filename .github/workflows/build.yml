@@ -54,6 +54,11 @@ jobs:
       - name: Build engines for old CPUs
         if: steps.engines.outputs.cache-hit != 'true'
         shell: bash
+        # MSVC only turns F16C on together with AVX2. Without this define the engines
+        # convert 16-bit floats in plain code, which is many times slower.
+        env:
+          CFLAGS: -D__F16C__
+          CXXFLAGS: -D__F16C__
         run: |
           set -o pipefail
           mkdir -p engine-out/licenses

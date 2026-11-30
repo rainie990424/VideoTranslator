@@ -12,6 +12,8 @@ internal sealed class EngineProcess : IDisposable
     private readonly Queue<string> _tail = new();
 
     public HttpClient Http { get; }
+    /// <summary>The engine's own list of CPU instructions it was built with.</summary>
+    public string CpuFeatures { get; private set; } = "(not reported)";
     public int Id { get; }
     public bool HasExited => _process.HasExited;
     public long MemoryBytes { get { _process.Refresh(); return _process.HasExited ? 0 : _process.WorkingSet64; } }
@@ -87,6 +89,7 @@ internal sealed class EngineProcess : IDisposable
     private void Remember(string? line)
     {
         if (line == null) return;
+        if (line.Contains("F16C =")) CpuFeatures = line.Trim();
         lock (_tail)
         {
             _tail.Enqueue(line);

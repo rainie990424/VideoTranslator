@@ -10,6 +10,9 @@ public static partial class TextTools
     [GeneratedRegex(@"(.{4,60}?)(?:\s*\1){3,}", RegexOptions.Singleline)]
     private static partial Regex Looping();
 
+    [GeneratedRegex(@" {2,}")]
+    private static partial Regex Spaces();
+
     [GeneratedRegex(@"<think>.*?</think>", RegexOptions.Singleline)]
     private static partial Regex Think();
 
@@ -22,7 +25,7 @@ public static partial class TextTools
         text = text.Replace("\r", "").Replace("\n", " ").Trim();
         // Only drop bracketed text when it is the whole result: speech may contain brackets.
         if (Bracketed().Replace(text, "").Trim().Length == 0) return "";
-        text = Looping().Replace(text, "$1").Trim();
+        text = Spaces().Replace(Looping().Replace(text, "$1"), " ").Trim();
         return text.Any(char.IsLetterOrDigit) ? text : "";
     }
 

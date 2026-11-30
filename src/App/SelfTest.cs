@@ -39,8 +39,13 @@ internal static class SelfTest
                 ids.Add(engines.Whisper.Id);
                 ids.Add(engines.Llama.Id);
                 Log($"## {model}\nLoad time: {load.Elapsed.TotalSeconds:0.0}s\n");
+                Log($"whisper CPU: {engines.Whisper.CpuFeatures}\n\nllama CPU: {engines.Llama.CpuFeatures}\n");
                 try
                 {
+                    // The program must never ship engines needing newer CPUs than the i5-3470.
+                    foreach (var features in new[] { engines.Whisper.CpuFeatures, engines.Llama.CpuFeatures })
+                        if (features.Contains("AVX2 = 1") || features.Contains("FMA = 1") || features.Contains("BMI2 = 1"))
+                        { ok = false; Log("FAIL: an engine uses instructions the i5-3470 does not have"); }
                     var translator = new LlamaTranslator(engines.Llama.Http);
                     foreach (var wav in Directory.GetFiles(dataDir, "*.wav").Order())
                     {
