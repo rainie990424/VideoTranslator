@@ -1,0 +1,77 @@
+using VideoTranslator.Core;
+
+int failures = 0;
+void Check(string name, bool ok)
+{
+    Console.WriteLine($"{(ok ? "PASS" : "FAIL")} {name}");
+    if (!ok) failures++;
+}
+
+static float[] Tone(double seconds) => Enumerable.Range(0, (int)(seconds * 16000))
+    .Select(i => (float)(0.2 * Math.Sin(i * 0.2))).ToArray();
+static float[] Silence(double seconds) => new float[(int)(seconds * 16000)];
+
+List<float[]> Segment(params float[][] parts)
+{
+    var found = new List<float[]>();
+    var segmenter = new Segmenter();
+    segmenter.SegmentReady += found.Add;
+    foreach (var part in parts) segmenter.Add(part);
+    segmenter.Flush();
+    return found;
+}
+
+Check("silence gives no segment", Segment(Silence(5)).Count == 0);
+Check("a pause splits two sentences", Segment(Silence(1), Tone(2), Silence(1.5), Tone(2), Silence(1)).Count == 2);
+Check("a short click is ignored", Segment(Silence(1), Tone(0.1), Silence(2)).Count == 0);
+Check("pausing the player keeps the last sentence", Segment(Silence(0.5), Tone(3)).Count == 1);
+var longParts = Segment(Tone(40));
+Check("long speech is cut", longParts.Count >= 4 && longParts.All(p => p.Length <= 12 * 16000));
+Check("long speech loses no audio", Math.Abs(longParts.Sum(p => p.Length) - 40 * 16000) <= 480);
+
+var samples = Tone(0.5);
+var decoded = Wav.Decode(Wav.Encode(samples));
+Check("wav round trip", decoded.Length == samples.Length && Math.Abs(decoded[100] - samples[100]) < 0.001);
+
+Check("sound tag removed", TextTools.CleanTranscript("[Music]") == "");
+Check("speech with brackets kept", TextTools.CleanTranscript("hello (world) again") == "hello (world) again");
+Check("decoder loop collapsed", TextTools.CleanTranscript(string.Concat(Enumerable.Repeat("thank you ", 8))) == "thank you");
+Check("normal repetition kept", TextTools.CleanTranscript("no no no") == "no no no");
+Check("whisper json", WhisperClient.Parse("{\"text\":\"สวัสดี\",\"language\":\"th\"}") == new Transcript("สวัสดี", "th"));
+
+var rows = new List<SubtitleUpdate>();
+await using (var pipeline = new Pipeline(new FakeAsr(), new FakeTranslator(), () => "auto"))
+{
+    pipeline.Updated += r => { lock (rows) rows.Add(r); };
+    for (int i = 1; i <= 5; i++) pipeline.Enqueue(Tone(i));
+    await pipeline.CompleteAsync();
+}
+var done = rows.Where(r => r.Translation != null).ToList();
+Check("pipeline keeps order and pairing", done.Select(r => r.Id).SequenceEqual(new[] { 1, 2, 3, 4, 5 })
+    && done.All(r => r.Translation == "zh:" + r.Original));
+
+var slow = new Pipeline(new SlowAsr(), new FakeTranslator(), () => "auto");
+slow.Enqueue(Tone(1));
+await Task.Delay(100);
+var stop = slow.DisposeAsync().AsTask();
+Check("stop cancels work in progress", await Task.WhenAny(stop, Task.Delay(3000)) == stop);
+
+return failures == 0 ? 0 : 1;
+
+class FakeAsr : ISpeechRecognizer
+{
+    public Task<Transcript> TranscribeAsync(float[] s, string l, CancellationToken ct) =>
+        Task.FromResult(new Transcript($"line {s.Length / 16000}", "en"));
+}
+class SlowAsr : ISpeechRecognizer
+{
+    public async Task<Transcript> TranscribeAsync(float[] s, string l, CancellationToken ct)
+    {
+        await Task.Delay(60000, ct);
+        return new Transcript("x", "en");
+    }
+}
+class FakeTranslator : ITranslator
+{
+    public Task<string> TranslateAsync(string t, IReadOnlyList<string> c, CancellationToken ct) => Task.FromResult("zh:" + t);
+}

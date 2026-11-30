@@ -1,0 +1,160 @@
+name: Build portable Windows version
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build
+  cancel-in-progress: true
+
+env:
+  WHISPER_TAG: v1.9.6
+  LLAMA_TAG: v1.1.0
+  # i5-3470 (Ivy Bridge) has AVX and F16C, but no AVX2, FMA or BMI2.
+  CPU_FLAGS: >-
+    -DGGML_NATIVE=OFF -DGGML_SSE42=ON -DGGML_AVX=ON -DGGML_F16C=ON
+    -DGGML_AVX2=OFF -DGGML_FMA=OFF -DGGML_BMI2=OFF -DGGML_AVX_VNNI=OFF -DGGML_AVX512=OFF
+    -DGGML_OPENMP=OFF -DBUILD_SHARED_LIBS=OFF
+    -DCMAKE_POLICY_DEFAULT_CMP0091=NEW -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Core tests
+        shell: bash
+        run: dotnet run --project tests/CoreTests -c Release 2>&1 | tee core-tests.log
+
+      - name: Build app
+        shell: bash
+        run: |
+          dotnet publish src/App -c Release -r win-x64 --self-contained true \
+            -p:PublishSingleFile=true -p:DebugType=none -o dist/VideoTranslator 2>&1 | tee app-build.log
+
+      - name: Engine cache
+        id: engines
+        uses: actions/cache@v4
+        with:
+          path: engine-out
+          key: engines-${{ env.WHISPER_TAG }}-${{ env.LLAMA_TAG }}-${{ hashFiles('.github/workflows/build.yml') }}
+
+      - name: Build engines for old CPUs
+        if: steps.engines.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p engine-out/licenses
+          {
+            git clone --depth 1 --branch $WHISPER_TAG https://github.com/ggml-org/whisper.cpp ../whisper
+            cmake -S ../whisper -B ../whisper/build -A x64 $CPU_FLAGS -DWHISPER_BUILD_TESTS=OFF
+            cmake --build ../whisper/build --config Release --target whisper-server --parallel
+            cp ../whisper/build/bin/Release/whisper-server.exe engine-out/
+            cp ../whisper/LICENSE engine-out/licenses/whisper.cpp-LICENSE.txt
+
+            git clone --depth 1 --branch $LLAMA_TAG https://github.com/ggml-org/llama.cpp ../llama
+            cmake -S ../llama -B ../llama/build -A x64 $CPU_FLAGS -DLLAMA_BUILD_TESTS=OFF \
+              -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_OPENSSL=OFF -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF
+            cmake --build ../llama/build --config Release --target llama-server --parallel
+            cp ../llama/build/bin/Release/llama-server.exe engine-out/
+            cp ../llama/LICENSE engine-out/licenses/llama.cpp-LICENSE.txt
+
+            for p in whisper llama; do
+              echo "== $p CPU options"
+              grep -E '^GGML_(NATIVE|SSE42|AVX|AVX2|FMA|F16C|BMI2|AVX512|AVX_VNNI|OPENMP):' ../$p/build/CMakeCache.txt
+            done | tee engine-out/cpu-flags.txt
+          } 2>&1 | tee engine-build.log
+
+      - name: Model cache
+        uses: actions/cache@v4
+        with:
+          path: model-cache
+          key: models-${{ hashFiles('scripts/fetch_models.py') }}
+
+      - name: Download models and licences
+        shell: bash
+        run: |
+          set -o pipefail
+          python scripts/fetch_models.py dist/VideoTranslator model-cache 2>&1 | tee models.log
+
+      - name: Assemble portable folder
+        shell: bash
+        run: |
+          app=dist/VideoTranslator
+          mkdir -p $app/engine
+          cp engine-out/*.exe $app/engine/
+          cp engine-out/licenses/* $app/licenses/
+          cp docs/使用說明.txt $app/
+          cp THIRD_PARTY_NOTICES.md $app/licenses/
+          cp model-report.md $app/licenses/
+          curl -fsSL https://raw.githubusercontent.com/openai/whisper/main/LICENSE -o $app/licenses/OpenAI-Whisper-LICENSE.txt
+          curl -fsSL https://raw.githubusercontent.com/snakers4/silero-vad/master/LICENSE -o $app/licenses/silero-vad-LICENSE.txt
+          curl -fsSL https://raw.githubusercontent.com/naudio/NAudio/v2.2.1/license.txt -o $app/licenses/NAudio-LICENSE.txt
+          curl -fsSL https://raw.githubusercontent.com/dotnet/runtime/main/LICENSE.TXT -o $app/licenses/dotnet-LICENSE.txt
+          find $app -type f -exec du -b {} + | sort -k2 > file-list.txt
+
+      - name: Self test with real models
+        id: selftest
+        shell: pwsh
+        run: |
+          $p = Start-Process dist\VideoTranslator\VideoTranslator.exe -ArgumentList "--selftest", "tests\data", "$PWD\selftest-report.md" -PassThru
+          if (-not $p.WaitForExit(2700000)) { Stop-Process -Id $p.Id -Force; throw "self test timed out" }
+          Get-Content selftest-report.md -Encoding utf8
+          exit $p.ExitCode
+
+      - name: Crash test (no leftover processes)
+        shell: pwsh
+        run: ./scripts/crash_test.ps1 -AppDir "$PWD\dist\VideoTranslator"
+
+      - name: Window smoke test
+        shell: pwsh
+        run: |
+          $p = Start-Process dist\VideoTranslator\VideoTranslator.exe -PassThru
+          Start-Sleep 8
+          if ($p.HasExited) { throw "window closed by itself: $($p.ExitCode)" }
+          $title = (Get-Process -Id $p.Id).MainWindowTitle
+          "Window smoke test: running, title '$title'" | Tee-Object -FilePath window-report.txt
+          Stop-Process -Id $p.Id -Force
+
+      - name: Upload portable ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: VideoTranslator-portable
+          path: |
+            dist/
+            !dist/VideoTranslator/logs/**
+          compression-level: 0
+          retention-days: 14
+
+      # Publishes the logs to the ci-results branch so every result can be checked.
+      - name: Publish results
+        if: always()
+        shell: bash
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          mkdir -p ../results
+          { echo "commit: $GITHUB_SHA"; echo "run: $GITHUB_RUN_ID"; echo "status: $JOB_STATUS"; } > ../results/status.txt
+          for f in core-tests.log app-build.log engine-build.log models.log; do
+            [ -f $f ] && tail -n 150 $f > ../results/$f
+          done
+          for f in engine-out/cpu-flags.txt model-report.md selftest-report.md crash-report.txt window-report.txt file-list.txt; do
+            [ -f $f ] && cp $f ../results/
+          done
+          cd ../results
+          git init -q -b ci-results
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "results for $GITHUB_SHA"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" ci-results

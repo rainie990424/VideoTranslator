@@ -1,0 +1,168 @@
+using System.Diagnostics;
+using System.Threading.Channels;
+
+namespace VideoTranslator.Core;
+
+/// <summary>One subtitle row. The same Id links the original text to its translation.</summary>
+public sealed record SubtitleUpdate(
+    int Id, string Original, string Language, string? Translation,
+    double AudioSeconds, double AsrSeconds, double? TranslateSeconds, double DelaySeconds);
+
+/// <summary>
+/// Segments are recognised and translated strictly in order. Only one model runs at a
+/// time, because two 4-thread models on a 4-core CPU slow each other down.
+/// </summary>
+public sealed class Pipeline : IAsyncDisposable
+{
+    private const double MaxBacklogSeconds = 600;
+
+    private sealed record Job(int Id, float[] Samples, long Created);
+    private sealed record Pending(SubtitleUpdate Row, long Created);
+
+    private readonly ISpeechRecognizer _asr;
+    private readonly ITranslator _translator;
+    private readonly Func<string> _language;
+    private readonly Func<string, string> _postProcess;
+    private readonly Channel<Job> _audio = Channel.CreateUnbounded<Job>();
+    private readonly Channel<Pending> _text = Channel.CreateUnbounded<Pending>();
+    private readonly SemaphoreSlim _cpu = new(1, 1);
+    private readonly CancellationTokenSource _cts = new();
+    private readonly Task _asrTask;
+    private readonly Task _translateTask;
+    private readonly object _lock = new();
+    private double _backlogSeconds;
+    private int _nextId;
+
+    public event Action<SubtitleUpdate>? Updated;
+    public event Action<string>? Problem;
+
+    public double BacklogSeconds { get { lock (_lock) return _backlogSeconds; } }
+
+    public Pipeline(ISpeechRecognizer asr, ITranslator translator, Func<string> language,
+        Func<string, string>? postProcess = null)
+    {
+        _asr = asr;
+        _translator = translator;
+        _language = language;
+        _postProcess = postProcess ?? (s => s);
+        _asrTask = Task.Run(RecognizeLoop);
+        _translateTask = Task.Run(TranslateLoop);
+    }
+
+    public void Enqueue(float[] samples)
+    {
+        double seconds = samples.Length / (double)Wav.SampleRate;
+        lock (_lock)
+        {
+            if (_backlogSeconds + seconds > MaxBacklogSeconds)
+            {
+                Problem?.Invoke("落後超過 10 分鐘，這段聲音已略過。請暫停影片，或改用「較快」模式。");
+                return;
+            }
+            _backlogSeconds += seconds;
+        }
+        _audio.Writer.TryWrite(new Job(Interlocked.Increment(ref _nextId), samples, Stopwatch.GetTimestamp()));
+    }
+
+    /// <summary>Waits until everything queued has been processed.</summary>
+    public async Task CompleteAsync()
+    {
+        _audio.Writer.TryComplete();
+        await _asrTask;
+        await _translateTask;
+    }
+
+    private async Task RecognizeLoop()
+    {
+        var ct = _cts.Token;
+        string previous = "";
+        int repeats = 0;
+        try
+        {
+            await foreach (var job in _audio.Reader.ReadAllAsync(ct))
+            {
+                double seconds = job.Samples.Length / (double)Wav.SampleRate;
+                try
+                {
+                    Transcript result;
+                    var watch = new Stopwatch();
+                    await _cpu.WaitAsync(ct);
+                    try
+                    {
+                        watch.Start();
+                        result = await _asr.TranscribeAsync(job.Samples, _language(), ct);
+                    }
+                    finally { _cpu.Release(); }
+
+                    var text = TextTools.CleanTranscript(result.Text);
+                    if (text.Length == 0) continue;
+                    // The same line a third time in a row is almost always a recognition loop.
+                    repeats = text == previous ? repeats + 1 : 0;
+                    previous = text;
+                    if (repeats >= 2) continue;
+
+                    var row = new SubtitleUpdate(job.Id, text, result.Language, null, seconds,
+                        watch.Elapsed.TotalSeconds, null, Stopwatch.GetElapsedTime(job.Created).TotalSeconds);
+                    Updated?.Invoke(row);
+                    _text.Writer.TryWrite(new Pending(row, job.Created));
+                }
+                catch (Exception e) when (!ct.IsCancellationRequested)
+                {
+                    Problem?.Invoke("有一段聲音辨識失敗：" + e.Message);
+                }
+                finally { lock (_lock) _backlogSeconds -= seconds; }
+            }
+        }
+        catch (OperationCanceledException) { }
+        finally { _text.Writer.TryComplete(); }
+    }
+
+    private async Task TranslateLoop()
+    {
+        var ct = _cts.Token;
+        var context = new Queue<string>();
+        try
+        {
+            await foreach (var item in _text.Reader.ReadAllAsync(ct))
+            {
+                string translation;
+                var watch = new Stopwatch();
+                try
+                {
+                    await _cpu.WaitAsync(ct);
+                    try
+                    {
+                        watch.Start();
+                        translation = _postProcess(await _translator.TranslateAsync(
+                            item.Row.Original, context.ToArray(), ct));
+                    }
+                    finally { _cpu.Release(); }
+                }
+                catch (Exception e) when (!ct.IsCancellationRequested)
+                {
+                    Problem?.Invoke("有一句翻譯失敗：" + e.Message);
+                    translation = "（翻譯失敗）";
+                }
+                context.Enqueue(item.Row.Original);
+                while (context.Count > 2) context.Dequeue();
+                Updated?.Invoke(item.Row with
+                {
+                    Translation = translation,
+                    TranslateSeconds = watch.Elapsed.TotalSeconds,
+                    DelaySeconds = Stopwatch.GetElapsedTime(item.Created).TotalSeconds,
+                });
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _cts.Cancel();
+        _audio.Writer.TryComplete();
+        try { await Task.WhenAll(_asrTask, _translateTask); }
+        catch (OperationCanceledException) { }
+        _cts.Dispose();
+        _cpu.Dispose();
+    }
+}

@@ -1,0 +1,37 @@
+[
+ {
+  "name": "en",
+  "text": "Honestly, I didn't see that coming, but let's roll with it and see where this goes."
+ },
+ {
+  "name": "ja",
+  "text": "いやあ、まさかこんな結果になるとは思わなかったですね。でも、とりあえずやってみましょう。"
+ },
+ {
+  "name": "ko",
+  "text": "솔직히 이렇게 될 줄은 몰랐는데, 일단 한번 해 보죠."
+ },
+ {
+  "name": "th-1",
+  "text": "วันนี้เราจะมาสอนทำผัดไทยกันนะคะ สูตรนี้ทำง่ายมาก ใครๆ ก็ทำได้"
+ },
+ {
+  "name": "th-2",
+  "text": "ไม่เป็นไรครับ เดี๋ยวผมจัดการเอง คุณไปพักก่อนเถอะ"
+ },
+ {
+  "name": "th-3",
+  "text": "ราคานี้ถือว่าคุ้มมาก แต่ถ้าใครงบน้อยก็รอช่วงลดราคาได้ครับ"
+ },
+ {
+  "name": "zh-ja-mixed",
+  "text": "這個真的很かわいい，我們等一下一起去買吧，でもお金が足りないかも。"
+ },
+ {
+  "name": "en-context",
+  "text": "It crashed again right after the update.",
+  "context": [
+   "I installed the new version of the software yesterday."
+  ]
+ }
+]
