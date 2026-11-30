@@ -1,4 +1,4 @@
-VideoTranslator（測試版 0.1.1）
+VideoTranslator（測試版 0.1.2）
 
 【怎麼使用】
 1. 把整個 ZIP 解壓縮到 USB 隨身碟（不要在 ZIP 裡面直接執行）。

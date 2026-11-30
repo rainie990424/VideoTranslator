@@ -49,6 +49,13 @@ internal sealed class MainForm : Form
         _language.SelectedIndexChanged += (_, _) => _languageCode = Languages[_language.SelectedIndex].Code;
         _mode.Items.AddRange(new object[] { "較快（建議舊電腦）", "高準確（非常慢）" });
         _mode.SelectedIndex = 0;
+        // Fixed pixel widths cut text off on scaled displays, so measure the longest choice.
+        foreach (var box in new[] { _language, _mode })
+        {
+            box.Font = Font;
+            box.Width = WidthFor(box);
+            box.FontChanged += (_, _) => box.Width = WidthFor(box);
+        }
         _onTop.CheckedChanged += (_, _) => TopMost = _onTop.Checked;
         bar.Controls.AddRange(new Control[]
         {
@@ -69,6 +76,9 @@ internal sealed class MainForm : Form
         _grid.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
         _grid.DefaultCellStyle.Font = new Font("Microsoft JhengHei UI", 14f);
         _grid.DefaultCellStyle.Padding = new Padding(4, 6, 4, 6);
+        _grid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize;
+        _grid.ColumnHeadersDefaultCellStyle.Font = Font;
+        _grid.ColumnHeadersDefaultCellStyle.Padding = new Padding(4, 4, 4, 4);
         _grid.BackgroundColor = SystemColors.Window;
         _grid.Columns.Add("original", "原始語言");
         _grid.Columns.Add("translation", "繁體中文");
@@ -84,6 +94,10 @@ internal sealed class MainForm : Form
         _timer.Tick += (_, _) => RefreshStatus();
         FormClosing += OnClosing;
     }
+
+    private static int WidthFor(ComboBox box) =>
+        box.Items.Cast<object>().Max(item => TextRenderer.MeasureText(item.ToString(), box.Font).Width)
+        + SystemInformation.VerticalScrollBarWidth + 16;
 
     /// <summary>
     /// Cloud test of the real window without engines: adds subtitles the way the pipeline
@@ -113,6 +127,24 @@ internal sealed class MainForm : Form
         }
 
         Size = new Size(980, 620);
+        // Repeats the check with larger text, similar to a scaled-up Windows display.
+        foreach (var scale in new[] { 1f, 1.5f })
+        {
+            using var font = new Font(Font.FontFamily, 10.5f * scale);
+            _grid.ColumnHeadersDefaultCellStyle.Font = font;
+            _language.Font = _mode.Font = font;
+            Application.DoEvents();
+            int headerText = TextRenderer.MeasureText("繁體中文", font).Height;
+            if (_grid.ColumnHeadersHeight < headerText + 4)
+                throw new InvalidOperationException($"column header cut off: {_grid.ColumnHeadersHeight} < {headerText}");
+            foreach (var box in new[] { _language, _mode })
+                foreach (var item in box.Items)
+                    if (TextRenderer.MeasureText(item.ToString(), font).Width > box.Width - SystemInformation.VerticalScrollBarWidth)
+                        throw new InvalidOperationException("choice cut off: " + item);
+            log($"headers and choices fit at text scale {scale:0.0}");
+        }
+        _grid.ColumnHeadersDefaultCellStyle.Font = Font;
+        _language.Font = _mode.Font = Font;
         Add(1, "first");
         RequireNewestVisible("first row (crashed in 0.1.0)");
         Add(30, "short");
