@@ -19,14 +19,13 @@ public static class CloudModels
     public const string SpeechId = "@cf/openai/whisper-large-v3-turbo";
     public const double SpeechNeuronsPerMinute = 46.63;
 
-    // Rates in neurons per million tokens. Where only a dollar price was published it was
-    // converted at $0.011 per 1,000 neurons. Estimates only; unknown rates are set high.
+    // Neurons per million tokens, from Cloudflare's pricing page on 2026-11-30.
     public static readonly CloudModel[] Translation =
     {
         new("@cf/openai/gpt-oss-20b", "gpt-oss-20b", 18182, 27273),
-        new("@cf/aisingapore/gemma-sea-lion-v4-27b-it", "SEA-LION v4 27B（東南亞語言）", 31910, 50455),
-        new("@cf/qwen/qwen3-30b-a3b-fp8", "Qwen3 30B", 50000, 100000),
-        new("@cf/google/gemma-4-26b-a4b-it", "Gemma 4 26B", 50000, 100000),
+        new("@cf/aisingapore/gemma-sea-lion-v4-27b-it", "SEA-LION v4 27B（東南亞語言）", 31876, 50488),
+        new("@cf/qwen/qwen3-30b-a3b-fp8", "Qwen3 30B", 4625, 30475),
+        new("@cf/google/gemma-4-26b-a4b-it", "Gemma 4 26B", 9091, 27273),
     };
 
     public static CloudModel Find(string? id) => Translation.FirstOrDefault(m => m.Id == id) ?? Translation[0];
