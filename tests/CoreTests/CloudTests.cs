@@ -57,7 +57,12 @@ static class CloudTests
         var translated = await new CloudTranslator(Client(chat, usage), CloudModels.Translation[0])
             .TranslateAsync("hello", Array.Empty<string>(), default);
         check("cloud translation read", translated == "你好" && chat.Url.EndsWith("/ai/v1/chat/completions"));
-        check("usage corrected from reply", Math.Abs(usage.UsedToday - (100 * 18182 + 50 * 27273) / 1e6) < 0.001);
+        check("usage corrected from reply", Math.Abs(usage.UsedToday - (100 * 31876 + 50 * 50488) / 1e6) < 0.001);
+
+        check("default and removed models use SEA-LION",
+            CloudModels.Find(null).Id.Contains("sea-lion")
+            && CloudModels.Find("@cf/qwen/qwen3-30b-a3b-fp8") == CloudModels.Translation[0]
+            && CloudModels.Find("@cf/openai/gpt-oss-20b").Name == "gpt-oss-20b");
 
         // Daily allowance used up: one request, no retry, then nothing more is sent.
         var empty = new Fake(_ => (429, Error(3036)));

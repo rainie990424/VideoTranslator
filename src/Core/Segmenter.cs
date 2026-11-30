@@ -8,6 +8,19 @@ public sealed record SegmenterOptions
     public int CutSearchMs { get; init; } = 4000;
     public int PreRollMs { get; init; } = 300;
     public float MinThreshold { get; init; } = 0.003f;
+    /// <summary>With less speech than this, a short pause does not end the segment.</summary>
+    public int MinSegmentMs { get; init; } = 0;
+    /// <summary>A pause this long ends the segment however short it is.</summary>
+    public int LongPauseMs { get; init; } = 1500;
+
+    /// <summary>
+    /// Cloud mode: requests are fast, so waiting for the segment is most of the delay. Cut long
+    /// speech sooner, but avoid one or two second fragments that lose the sentence.
+    /// </summary>
+    public static SegmenterOptions Cloud { get; } = new()
+    {
+        SoftMaxMs = 7000, CutSearchMs = 3000, MinSegmentMs = 3500,
+    };
 }
 
 /// <summary>
@@ -97,7 +110,8 @@ public sealed class Segmenter
         if (voiced) { _voicedMs += FrameMs; _silenceMs = 0; }
         else _silenceMs += FrameMs;
 
-        if (_silenceMs >= _o.EndSilenceMs)
+        bool longEnough = _current.Count * FrameMs - _silenceMs >= _o.MinSegmentMs;
+        if (_silenceMs >= _o.LongPauseMs || (_silenceMs >= _o.EndSilenceMs && longEnough))
         {
             Emit(_current.Count);
             Reset();

@@ -284,7 +284,7 @@ internal sealed class MainForm : Form
             _pipeline.Updated += u => Post(() => Show(u, cts));
             _pipeline.Problem += p => Post(() => _note = p);
 
-            _capture = new AudioCapture();
+            _capture = new AudioCapture(_modeName == "cloud" ? SegmenterOptions.Cloud : new SegmenterOptions());
             _capture.SegmentReady += _pipeline.Enqueue;
             _capture.Status += s => Post(() => _note = s);
             _capture.Start();

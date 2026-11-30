@@ -13,7 +13,7 @@ namespace VideoTranslator.App;
 internal sealed class AudioCapture : IDisposable
 {
     private readonly object _lock = new();
-    private readonly Segmenter _segmenter = new();
+    private readonly Segmenter _segmenter;
     private readonly System.Threading.Timer _timer;
     private WasapiLoopbackCapture? _capture;
     private BufferedWaveProvider? _buffer;
@@ -29,8 +29,9 @@ internal sealed class AudioCapture : IDisposable
     /// <summary>Peak level of the latest audio, 0..1, so the user can see sound arriving.</summary>
     public volatile float Level;
 
-    public AudioCapture()
+    public AudioCapture(SegmenterOptions options)
     {
+        _segmenter = new Segmenter(options);
         _segmenter.SegmentReady += s => SegmentReady?.Invoke(s);
         _timer = new System.Threading.Timer(_ => Tick(), null, Timeout.Infinite, Timeout.Infinite);
     }

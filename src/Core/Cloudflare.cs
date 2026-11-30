@@ -22,9 +22,9 @@ public static class CloudModels
     // Neurons per million tokens, from Cloudflare's pricing page on 2026-11-30.
     public static readonly CloudModel[] Translation =
     {
-        new("@cf/openai/gpt-oss-20b", "gpt-oss-20b", 18182, 27273),
+        // The first one is the default.
         new("@cf/aisingapore/gemma-sea-lion-v4-27b-it", "SEA-LION v4 27B（東南亞語言）", 31876, 50488),
-        new("@cf/qwen/qwen3-30b-a3b-fp8", "Qwen3 30B", 4625, 30475),
+        new("@cf/openai/gpt-oss-20b", "gpt-oss-20b", 18182, 27273),
         new("@cf/google/gemma-4-26b-a4b-it", "Gemma 4 26B", 9091, 27273),
     };
 
