@@ -54,7 +54,7 @@ internal sealed class MainForm : Form
         Font = new Font("Microsoft JhengHei UI", 10.5f);
         AutoScaleMode = AutoScaleMode.Dpi;
         MinimumSize = new Size(760, 190);
-        Size = new Size(980, 190);
+        Size = new Size(Math.Min(1100, Screen.PrimaryScreen!.WorkingArea.Width), 190);
         Theme.Apply(this);
         BackColor = Theme.Back;
         StartPosition = FormStartPosition.CenterScreen;
@@ -227,6 +227,9 @@ internal sealed class MainForm : Form
                 Math.Min(700, Screen.FromControl(this).WorkingArea.Height));
             letters.Location = Screen.FromControl(this).WorkingArea.Location;
             await Screenshot(letters, Path.Combine(shots, "ui-letter.png"), log);
+            if (!letters.StateForTest().Output.Contains("100 台") || ChineseText.ToTraditional("这台电脑 100 台") != "這台電腦 100 台")
+                throw new InvalidOperationException("character conversion: " + ChineseText.ToTraditional("这台电脑 100 台"));
+            log("character conversion keeps 台");
             letters.ChangeNotesForTest("改過的內容");
             if (letters.StateForTest().CanCopyReply)
                 throw new InvalidOperationException("letter result: outdated reply can still be copied");
