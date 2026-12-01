@@ -34,7 +34,7 @@ internal sealed class LetterForm : Form
     private CancellationTokenSource? _cts;
 
     /// <summary>Set by the window test so that closing does not wait for an answer.</summary>
-    internal bool CloseWithoutAsking { get; set; }
+    internal bool CloseWithoutAsking;
 
     public LetterForm(UsageGuard usage, Func<CloudModel, bool, ILetterChat?> newChat)
     {
