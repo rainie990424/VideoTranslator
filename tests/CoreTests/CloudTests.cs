@@ -134,6 +134,51 @@ static class CloudTests
         }
         check("fatal error ends the pipeline once", reasons.Count == 1 && dead.Count == 1);
 
+        // The record behind the usage window.
+        var statsDir = Directory.CreateTempSubdirectory().FullName;
+        var statsFile = Path.Combine(statsDir, "usage.json");
+        var now = new DateTime(2026, 12, 1, 22, 30, 0, DateTimeKind.Utc);
+        var stats = new UsageGuard(statsFile, () => now);
+        var speech = Client(new Fake(_ => (200, SpeechOk)), stats);
+        var text = Client(new Fake(_ => (200, ChatOk)), stats);
+        var sea = CloudModels.Translation[0];
+        for (int i = 0; i < 25; i++)
+            await new CloudSpeechRecognizer(speech).TranscribeAsync(audio, "th", default);
+        await new CloudTranslator(text, sea).TranslateAsync("a", Array.Empty<string>(), default);
+        await new CloudTranslator(text, sea, comparison: true).TranslateAsync("b", Array.Empty<string>(), default);
+        var report = new UsageGuard(statsFile, () => now).Report();
+        double one = (100 * sea.InputPerMillion + 50 * sea.OutputPerMillion) / 1e6;
+        double heard = 25 * 6.0 / 60 * CloudModels.SpeechNeuronsPerMinute;
+        check("usage: minutes and translation count survive restart",
+            Math.Abs(report.SpeechSeconds - 150) < 0.001 && report.Translations == 1);
+        check("usage: each model recorded separately",
+            report.Models[CloudModels.SpeechId].Requests == 25
+            && Math.Abs(report.Models[CloudModels.SpeechId].Neurons - heard) < 0.001
+            && report.Models[sea.Id].Requests == 2 && Math.Abs(report.Models[sea.Id].Neurons - 2 * one) < 0.001
+            && Math.Abs(report.Neurons - heard - 2 * one) < 0.001 && report.UnclassifiedNeurons < 0.001);
+        check("usage: remaining amounts",
+            Math.Abs(report.RemainingToCap - (9000 - report.Neurons)) < 0.001
+            && Math.Abs(report.RemainingFree - (10000 - report.Neurons)) < 0.001 && !report.Stopped);
+        check("usage: minutes estimate leaves out model comparison",
+            Math.Abs(report.EstimatedMinutesLeft!.Value - report.RemainingToCap / ((heard + one) / 2.5)) < 0.001);
+        check("usage: countdown to 00:00 UTC", report.UntilReset == TimeSpan.FromMinutes(90));
+        check("usage: no estimate with little data", new UsageGuard().Report().EstimatedMinutesLeft == null);
+        var full = new UsageGuard();
+        await Catch(() => { full.Reserve(UsageGuard.DailyCap + 1); return Task.CompletedTask; });
+        check("usage: safety cap shown as stopped, not as used up by Cloudflare",
+            full.Report() is { CapReached: true, ServiceSaidUsedUp: false, RemainingToCap: 0 });
+        var gone = new UsageGuard();
+        gone.MarkExhausted();
+        check("usage: Cloudflare used-up shows nothing left",
+            gone.Report() is { ServiceSaidUsedUp: true, RemainingFree: 0, RemainingToCap: 0 });
+        File.WriteAllText(statsFile, "{\"Day\":\"2026-12-01\",\"Neurons\":419,\"Exhausted\":false}");
+        var old = new UsageGuard(statsFile, () => now).Report();
+        check("usage: record from 0.2 is kept as unclassified",
+            old.Neurons == 419 && old.UnclassifiedNeurons == 419 && old.Models.Count == 0 && !old.Stopped);
+        check("usage: next day starts from zero",
+            new UsageGuard(statsFile, () => now.AddHours(2)).Report() is { Neurons: 0, Translations: 0, SpeechSeconds: 0 });
+        Directory.Delete(statsDir, true);
+
         var key = new CloudKey(Account, Token);
         var sealed1 = KeyVault.Seal(key, "correct horse");
         check("key opens with the password", KeyVault.Open(sealed1, "correct horse") == key);

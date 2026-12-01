@@ -171,7 +171,7 @@ jobs:
           for f in core-tests.log app-build.log engine-build.log models.log; do
             [ -f $f ] && tail -n 150 $f > ../results/$f
           done
-          for f in engine-out/cpu-flags.txt model-report.md selftest-report.md crash-report.txt window-report.txt ui-report.txt file-list.txt; do
+          for f in engine-out/cpu-flags.txt model-report.md selftest-report.md crash-report.txt window-report.txt ui-report.txt file-list.txt ui-main.png ui-usage.png ui-settings.png; do
             [ -f $f ] && cp $f ../results/
           done
           cd ../results

@@ -35,7 +35,7 @@ internal static class ModelCompare
             foreach (var model in CloudModels.Translation)
             {
                 report.Append($"## {model.Name}（{model.Id}）\n\n");
-                var translator = new CloudTranslator(client, model);
+                var translator = new CloudTranslator(client, model, comparison: true);
                 int failures = 0;
                 for (int i = 0; i < Samples.Length && failures < 2; i++)
                 {

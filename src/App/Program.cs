@@ -28,6 +28,7 @@ internal static class Program
             return 0;
         }
         ApplicationConfiguration.Initialize();
+        UseDarkMode();
         // A plain message instead of the technical .NET error window.
         Application.ThreadException += (_, e) => MessageBox.Show(
             "程式發生錯誤。請把這個畫面截圖回報；建議關閉程式後重新開啟。\n\n" + e.Exception.Message,
@@ -36,18 +37,27 @@ internal static class Program
         return 0;
     }
 
+    // Dark title bars, scroll bars and message boxes to match the window colours.
+    private static void UseDarkMode()
+    {
+#pragma warning disable WFO5001
+        Application.SetColorMode(SystemColorMode.Dark);
+#pragma warning restore WFO5001
+    }
+
     private static int UiTest(string reportPath)
     {
         var lines = new List<string>();
         int code = 1;
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
         ApplicationConfiguration.Initialize();
+        UseDarkMode();
         var form = new MainForm();
         form.Shown += async (_, _) =>
         {
             try
             {
-                await form.RunUiTestAsync(lines.Add);
+                await form.RunUiTestAsync(lines.Add, Path.GetDirectoryName(Path.GetFullPath(reportPath))!);
                 lines.Add("RESULT: PASS");
                 code = 0;
             }

@@ -31,6 +31,37 @@ public static class CloudModels
     public static CloudModel Find(string? id) => Translation.FirstOrDefault(m => m.Id == id) ?? Translation[0];
 }
 
+/// <summary>Requests sent to one model today (every attempt) and their estimated neurons.</summary>
+public sealed record ModelUsage(int Requests, double Neurons);
+
+/// <summary>A snapshot of today's record, for showing to the user.</summary>
+public sealed record UsageReport(
+    double Neurons, double SpeechSeconds, int Translations, double ComparisonNeurons,
+    IReadOnlyDictionary<string, ModelUsage> Models, bool ServiceSaidUsedUp, bool CapReached,
+    bool Unreadable, DateTime ResetUtc, TimeSpan UntilReset)
+{
+    public bool Stopped => ServiceSaidUsedUp || CapReached || Unreadable;
+    public double RemainingToCap => Stopped ? 0 : Math.Max(0, UsageGuard.DailyCap - Neurons);
+    public double RemainingFree => ServiceSaidUsedUp || Unreadable ? 0 : Math.Max(0, UsageGuard.FreeAllowance - Neurons);
+
+    /// <summary>Usage without a per-model record (left by versions before 0.3.0).</summary>
+    public double UnclassifiedNeurons => Math.Max(0, Neurons - Models.Values.Sum(m => m.Neurons));
+
+    /// <summary>
+    /// Rough minutes of audio with speech that still fit under the cap, from today's own rate.
+    /// Null until at least two minutes have been recognised.
+    /// </summary>
+    public double? EstimatedMinutesLeft
+    {
+        get
+        {
+            double minutes = SpeechSeconds / 60;
+            double live = Models.Values.Sum(m => m.Neurons) - ComparisonNeurons;
+            return minutes >= 2 && live > 0 ? RemainingToCap / (live / minutes) : null;
+        }
+    }
+}
+
 /// <summary>
 /// The program's own estimate of today's use, kept on the USB drive. It stops sending below
 /// Cloudflare's free 10,000 neurons. It cannot see use from other PCs or programs: the real
@@ -39,8 +70,11 @@ public static class CloudModels
 public sealed class UsageGuard
 {
     public const double DailyCap = 9000;
+    public const double FreeAllowance = 10000;
 
-    private sealed record State(string Day, double Neurons, bool Exhausted);
+    private sealed record State(string Day, double Neurons, bool Exhausted,
+        double SpeechSeconds = 0, int Translations = 0, double ComparisonNeurons = 0,
+        Dictionary<string, ModelUsage>? Models = null, bool CapReached = false, bool Unreadable = false);
 
     private readonly object _lock = new();
     private readonly string? _file;
@@ -56,7 +90,7 @@ public sealed class UsageGuard
         catch (Exception e) when (e is JsonException or IOException)
         {
             // An unreadable record is treated as "used up" for today, never as zero.
-            _state = new State(Today(), DailyCap, false);
+            _state = new State(Today(), DailyCap, false, Unreadable: true);
         }
     }
 
@@ -67,8 +101,21 @@ public sealed class UsageGuard
 
     public double UsedToday { get { lock (_lock) return Current().Neurons; } }
 
+    public UsageReport Report()
+    {
+        lock (_lock)
+        {
+            var s = Current();
+            var now = _utcNow();
+            var reset = DateTime.SpecifyKind(now.Date.AddDays(1), DateTimeKind.Utc);
+            return new UsageReport(s.Neurons, s.SpeechSeconds, s.Translations, s.ComparisonNeurons,
+                new Dictionary<string, ModelUsage>(s.Models ?? new()), s.Exhausted, s.CapReached,
+                s.Unreadable, reset, reset - now);
+        }
+    }
+
     /// <summary>Counts a request before it is sent, or refuses it.</summary>
-    public void Reserve(double neurons)
+    public void Reserve(double neurons, string? model = null)
     {
         lock (_lock)
         {
@@ -76,20 +123,50 @@ public sealed class UsageGuard
             if (s.Exhausted)
                 throw new QuotaExhaustedException("今天的 Cloudflare 免費額度已用完。台灣時間早上 8 點重置後再使用。");
             if (s.Neurons + neurons > DailyCap)
+            {
+                Save(s with { CapReached = true });
                 throw new QuotaExhaustedException(
                     $"已達程式的每日安全上限（估計 {DailyCap:0}，免費額度是 10000）。台灣時間早上 8 點重置後再使用。");
-            Save(s with { Neurons = s.Neurons + neurons });
+            }
+            Save(WithModel(s with { Neurons = s.Neurons + neurons }, model, 1, neurons));
         }
     }
 
     /// <summary>Replaces an estimate once the real size is known.</summary>
-    public void Adjust(double difference)
+    public void Adjust(double difference, string? model = null)
     {
         lock (_lock)
         {
             var s = Current();
-            Save(s with { Neurons = Math.Max(0, s.Neurons + difference) });
+            Save(WithModel(s with { Neurons = Math.Max(0, s.Neurons + difference) }, model, 0, difference));
         }
+    }
+
+    private static State WithModel(State s, string? model, int requests, double neurons)
+    {
+        if (model == null) return s;
+        var models = new Dictionary<string, ModelUsage>(s.Models ?? new());
+        var old = models.GetValueOrDefault(model) ?? new ModelUsage(0, 0);
+        models[model] = new ModelUsage(old.Requests + requests, Math.Max(0, old.Neurons + neurons));
+        return s with { Models = models };
+    }
+
+    /// <summary>Audio that was recognised successfully.</summary>
+    public void RecordSpeech(double seconds)
+    {
+        lock (_lock) { var s = Current(); Save(s with { SpeechSeconds = s.SpeechSeconds + seconds }); }
+    }
+
+    /// <summary>One subtitle translated successfully.</summary>
+    public void RecordTranslation()
+    {
+        lock (_lock) { var s = Current(); Save(s with { Translations = s.Translations + 1 }); }
+    }
+
+    /// <summary>Neurons spent comparing models, kept apart so they do not distort the estimate.</summary>
+    public void RecordComparison(double neurons)
+    {
+        lock (_lock) { var s = Current(); Save(s with { ComparisonNeurons = s.ComparisonNeurons + neurons }); }
     }
 
     public void MarkExhausted()
@@ -154,14 +231,14 @@ public sealed class CloudflareClient
     /// Sends one request and returns the response body. Every attempt is counted against
     /// the allowance, because a failed or timed out request may still have used some.
     /// </summary>
-    public async Task<string> PostAsync(string path, object body, double estimatedNeurons, CancellationToken ct)
+    public async Task<string> PostAsync(string path, object body, string model, double estimatedNeurons, CancellationToken ct)
     {
         var json = JsonSerializer.Serialize(body);
         string problem = "";
         for (int attempt = 1; attempt <= MaxAttempts; attempt++)
         {
             ct.ThrowIfCancellationRequested();
-            Usage.Reserve(estimatedNeurons);
+            Usage.Reserve(estimatedNeurons, model);
             try
             {
                 using var request = new HttpRequestMessage(HttpMethod.Post, $"{_account}/ai/{path}")
@@ -257,8 +334,10 @@ public sealed class CloudSpeechRecognizer(CloudflareClient client) : ISpeechReco
         };
         if (language != "auto") body["language"] = language;
         double neurons = samples.Length / (double)Wav.SampleRate / 60 * CloudModels.SpeechNeuronsPerMinute;
-        var json = await client.PostAsync("run/" + CloudModels.SpeechId, body, neurons, ct);
-        return Parse(json, language);
+        var json = await client.PostAsync("run/" + CloudModels.SpeechId, body, CloudModels.SpeechId, neurons, ct);
+        var result = Parse(json, language);
+        client.Usage.RecordSpeech(samples.Length / (double)Wav.SampleRate);
+        return result;
     }
 
     public static Transcript Parse(string json, string requestedLanguage)
@@ -276,7 +355,7 @@ public sealed class CloudSpeechRecognizer(CloudflareClient client) : ISpeechReco
     }
 }
 
-public sealed class CloudTranslator(CloudflareClient client, CloudModel model) : ITranslator
+public sealed class CloudTranslator(CloudflareClient client, CloudModel model, bool comparison = false) : ITranslator
 {
     public async Task<string> TranslateAsync(string text, IReadOnlyList<string> context, CancellationToken ct)
     {
@@ -285,6 +364,7 @@ public sealed class CloudTranslator(CloudflareClient client, CloudModel model) :
         // If the model also translated the context, the output is far too long: retry without it.
         if (context.Count > 0 && result.Length > text.Length * 2 + 40)
             result = await CompleteAsync(LlamaTranslator.BuildPrompt(text, Array.Empty<string>()), ct);
+        if (!comparison) client.Usage.RecordTranslation();
         return result;
     }
 
@@ -301,14 +381,19 @@ public sealed class CloudTranslator(CloudflareClient client, CloudModel model) :
         if (model.Id.Contains("gpt-oss")) body["reasoning_effort"] = "low";
         // Generous estimate (one token per character), corrected from the reply below.
         double estimate = (prompt.Length * model.InputPerMillion + 400 * model.OutputPerMillion) / 1e6;
-        var json = await client.PostAsync("v1/chat/completions", body, estimate, ct);
+        var json = await client.PostAsync("v1/chat/completions", body, model.Id, estimate, ct);
+        double spent = estimate;
 
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
         if (root.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object
             && usage.TryGetProperty("prompt_tokens", out var input) && input.TryGetInt32(out var inTokens)
             && usage.TryGetProperty("completion_tokens", out var output) && output.TryGetInt32(out var outTokens))
-            client.Usage.Adjust((inTokens * model.InputPerMillion + outTokens * model.OutputPerMillion) / 1e6 - estimate);
+        {
+            spent = (inTokens * model.InputPerMillion + outTokens * model.OutputPerMillion) / 1e6;
+            client.Usage.Adjust(spent - estimate, model.Id);
+        }
+        if (comparison) client.Usage.RecordComparison(spent);
 
         var content = root.GetProperty("choices")[0].GetProperty("message").GetProperty("content");
         var translation = TextTools.CleanTranslation(

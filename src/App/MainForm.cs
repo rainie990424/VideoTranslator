@@ -17,7 +17,12 @@ internal sealed class MainForm : Form
     private readonly ComboBox _language = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 120 };
     private readonly ComboBox _mode = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150 };
     private readonly CheckBox _onTop = new() { Text = "視窗置頂", AutoSize = true };
-    private readonly Label _status = new() { Dock = DockStyle.Bottom, Height = 48, Padding = new Padding(8, 4, 8, 4), Text = "尚未開始" };
+    private readonly Label _status = new() { Dock = DockStyle.Fill, Padding = new Padding(8, 4, 8, 4), Text = "尚未開始" };
+    private readonly Label _sound = new() { Dock = DockStyle.Left, AutoSize = true, Padding = new Padding(12, 4, 4, 4), Visible = false };
+    private readonly Button _usageButton = new() { Text = "今日用量", AutoSize = true, Padding = new Padding(8, 4, 8, 4) };
+    // One shared record, so every cloud request and the usage window see the same numbers.
+    private readonly UsageGuard _usage = new(CloudStore.UsageFile);
+    private UsageForm? _usageForm;
     private readonly DataGridView _grid = new();
     private readonly Dictionary<int, DataGridViewRow> _rows = new();
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 500 };
@@ -26,7 +31,6 @@ internal sealed class MainForm : Form
     private const int CloudMode = 0, LocalAccurateMode = 2;
     private readonly Button _cloudSettings = new() { Text = "雲端設定", AutoSize = true, Padding = new Padding(8, 4, 8, 4) };
     private CloudKey? _cloudKey; // Decrypted key, kept in memory only until the program closes.
-    private CloudflareClient? _cloud;
     private string _modeName = "cloud";
 
     private volatile string _languageCode = "auto";
@@ -47,9 +51,17 @@ internal sealed class MainForm : Form
         AutoScaleMode = AutoScaleMode.Dpi;
         MinimumSize = new Size(760, 190);
         Size = new Size(980, 190);
+        Theme.Apply(this);
+        BackColor = Theme.Back;
         StartPosition = FormStartPosition.CenterScreen;
 
-        var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(6) };
+        var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(8), BackColor = Theme.Panel };
+        Theme.Style(_start, Theme.Accent, Color.White);
+        Theme.Style(_stop, text: Theme.Red);
+        Theme.Style(_cloudSettings);
+        Theme.Style(_usageButton);
+        Theme.Style(_language);
+        Theme.Style(_mode);
         _language.Items.AddRange(Languages.Select(l => (object)l.Name).ToArray());
         _language.SelectedIndex = 0;
         _language.SelectedIndexChanged += (_, _) => _languageCode = Languages[_language.SelectedIndex].Code;
@@ -68,8 +80,10 @@ internal sealed class MainForm : Form
             _start, _stop,
             new Label { Text = "影片語言", AutoSize = true, Margin = new Padding(14, 10, 2, 0) }, _language,
             new Label { Text = "模式", AutoSize = true, Margin = new Padding(14, 10, 2, 0) }, _mode,
-            _cloudSettings, _onTop,
+            _cloudSettings, _usageButton, _onTop,
         });
+        _onTop.Margin = new Padding(10, 9, 2, 0);
+        _usageButton.Click += (_, _) => OpenUsage();
         _cloudSettings.Click += (_, _) => OpenCloudSettings();
 
         _grid.Dock = DockStyle.Fill;
@@ -86,14 +100,30 @@ internal sealed class MainForm : Form
         _grid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize;
         _grid.ColumnHeadersDefaultCellStyle.Font = Font;
         _grid.ColumnHeadersDefaultCellStyle.Padding = new Padding(4, 4, 4, 4);
-        _grid.BackgroundColor = SystemColors.Window;
+        Theme.Style(_grid);
         _grid.Columns.Add("original", "原始語言");
         _grid.Columns.Add("translation", "繁體中文");
         foreach (DataGridViewColumn c in _grid.Columns) c.SortMode = DataGridViewColumnSortMode.NotSortable;
+        // Side by side as before; the translation gets more room and larger, brighter text.
+        _grid.Columns[0].FillWeight = 42;
+        _grid.Columns[1].FillWeight = 58;
+        _grid.Columns[0].DefaultCellStyle.Font = new Font("Microsoft JhengHei UI", 12.5f);
+        _grid.Columns[0].DefaultCellStyle.ForeColor = Theme.Original;
+        _grid.Columns[0].DefaultCellStyle.SelectionForeColor = Theme.Original;
+        _grid.Columns[1].DefaultCellStyle.Font = new Font("Microsoft JhengHei UI", 16f);
+        _grid.RowPostPaint += (_, e) =>
+        {
+            if (e.RowIndex != _grid.Rows.Count - 1) return;
+            using var brush = new SolidBrush(Theme.Accent);
+            e.Graphics.FillRectangle(brush, e.RowBounds.Left, e.RowBounds.Top, LogicalToDeviceUnits(4), e.RowBounds.Height);
+        };
         _grid.Visible = false;
 
         Controls.Add(_grid);
-        Controls.Add(_status);
+        var bottom = new Panel { Dock = DockStyle.Bottom, Height = 48, BackColor = Theme.Panel, ForeColor = Theme.Muted };
+        bottom.Controls.Add(_status);
+        bottom.Controls.Add(_sound);
+        Controls.Add(bottom);
         Controls.Add(bar);
 
         _start.Click += (_, _) =>
@@ -115,7 +145,7 @@ internal sealed class MainForm : Form
     /// Cloud test of the real window without engines: adds subtitles the way the pipeline
     /// does, in several window states, then presses Stop. Throws if anything goes wrong.
     /// </summary>
-    internal async Task RunUiTestAsync(Action<string> log)
+    internal async Task RunUiTestAsync(Action<string> log, string shots)
     {
         foreach (Form dialog in new Form[] { new CloudSettingsForm(), new PasswordForm() })
         {
@@ -131,8 +161,34 @@ internal sealed class MainForm : Form
                 dialog.Close();
             }
         }
+        // Sample numbers held in memory only, to check the usage window.
+        var sample = new UsageGuard();
+        sample.Reserve(940, CloudModels.SpeechId);
+        sample.Reserve(610, CloudModels.Translation[0].Id);
+        sample.Reserve(290, CloudModels.Translation[1].Id);
+        sample.RecordComparison(290);
+        sample.RecordSpeech(20 * 60);
+        sample.RecordTranslation();
+        using (var usage = new UsageForm(sample))
+        {
+            usage.Show(this);
+            await Task.Delay(1500);
+            var area = usage.Controls[0];
+            foreach (Control c in area.Controls)
+                if (c.Right > area.Width || c.Bottom > area.Height)
+                    throw new InvalidOperationException("usage window: control outside the window: " + c.Text);
+            log($"usage window fits: {usage.ClientSize.Width}x{usage.ClientSize.Height}");
+            await Screenshot(usage, Path.Combine(shots, "ui-usage.png"), log);
+            usage.Close();
+        }
+        using (var settings = new CloudSettingsForm())
+        {
+            settings.Show(this);
+            await Screenshot(settings, Path.Combine(shots, "ui-settings.png"), log);
+            settings.Close();
+        }
         var session = _cts = new CancellationTokenSource();
-        _stop.Enabled = true;
+        SetRunning(true);
         _grid.Visible = true;
         int id = 0;
         void Add(int count, string text)
@@ -153,6 +209,25 @@ internal sealed class MainForm : Form
         }
 
         Size = new Size(980, 620);
+        foreach (var (original, chinese) in new[]
+        {
+            ("วันนี้เราจะมาสอนทำผัดไทยกันนะคะ", "（版面測試範例）今天我們要來教大家做泰式炒河粉喔。"),
+            ("สูตรนี้ทำง่ายมาก ใครๆ ก็ทำได้", "（版面測試範例）這個食譜很簡單，誰都做得出來。"),
+            ("ราคานี้ถือว่าคุ้มมาก", "（版面測試範例）這個價格算是非常划算。"),
+        })
+        {
+            var row = new SubtitleUpdate(++id, original, "thai", null, 3, 1, null, 1);
+            Show(row, session);
+            // Not written to the performance log: set the cell directly.
+            _rows[row.Id].Cells[1].Value = chinese;
+        }
+        _sound.Text = "● 收到聲音";
+        _sound.ForeColor = Theme.Green;
+        _sound.Visible = true;
+        _status.Text = "（版面測試範例）語言：自動　待辨識 0 秒　最近一句延遲 3 秒　雲端用量（估計） 1200/9000";
+        await Screenshot(this, Path.Combine(shots, "ui-main.png"), log);
+        _rows.Clear();
+        _grid.Rows.Clear();
         // Repeats the check with larger text, similar to a scaled-up Windows display.
         foreach (var scale in new[] { 1f, 1.5f })
         {
@@ -201,6 +276,25 @@ internal sealed class MainForm : Form
         log("Stop button clears subtitles and resets the window");
     }
 
+    private static async Task Screenshot(Form form, string file, Action<string> log)
+    {
+        form.TopMost = true;
+        form.Activate();
+        await Task.Delay(800);
+        try
+        {
+            var bounds = form.Bounds;
+            using var image = new Bitmap(bounds.Width, bounds.Height);
+            using (var graphics = Graphics.FromImage(image))
+                graphics.CopyFromScreen(bounds.Location, Point.Empty, bounds.Size);
+            image.Save(file, System.Drawing.Imaging.ImageFormat.Png);
+            log($"screenshot saved: {Path.GetFileName(file)} {bounds.Width}x{bounds.Height}");
+        }
+        // A missing screenshot is reported, but does not decide whether the window works.
+        catch (Exception e) { log("screenshot not available: " + e.Message); }
+        form.TopMost = false;
+    }
+
     private void OpenCloudSettings()
     {
         using var dialog = new CloudSettingsForm();
@@ -223,8 +317,20 @@ internal sealed class MainForm : Form
         return _cloudKey != null;
     }
 
-    private CloudflareClient NewCloudClient() =>
-        new(_cloudKey!.AccountId, _cloudKey.Token, new UsageGuard(CloudStore.UsageFile));
+    private CloudflareClient NewCloudClient() => new(_cloudKey!.AccountId, _cloudKey.Token, _usage);
+
+    private void OpenUsage()
+    {
+        if (_usageForm is { IsDisposed: false })
+        {
+            _usageForm.WindowState = FormWindowState.Normal;
+            _usageForm.Activate();
+            return;
+        }
+        // Not modal, so it can stay open while subtitles keep coming.
+        _usageForm = new UsageForm(_usage) { StartPosition = FormStartPosition.CenterScreen };
+        _usageForm.Show(this);
+    }
 
     private void SetRunning(bool running)
     {
@@ -263,7 +369,6 @@ internal sealed class MainForm : Form
                 _modeName = "cloud";
                 var cloud = NewCloudClient();
                 cloud.Usage.Reserve(0); // Fails at once if today's allowance is already used up.
-                _cloud = cloud;
                 _pipeline = new Pipeline(new CloudSpeechRecognizer(cloud),
                     new CloudTranslator(cloud, CloudStore.Model), () => _languageCode,
                     ChineseText.ToTraditional, oneModelAtATime: false);
@@ -329,7 +434,9 @@ internal sealed class MainForm : Form
             || _grid.Rows[^1].Displayed;
         if (!_rows.TryGetValue(u.Id, out var row))
         {
+            if (_grid.Rows.Count > 0) Highlight(_grid.Rows[^1], false);
             row = _grid.Rows[_grid.Rows.Add(u.Original, "翻譯中…")];
+            Highlight(row, true);
             _rows[u.Id] = row;
         }
         if (u.Translation != null)
@@ -347,6 +454,12 @@ internal sealed class MainForm : Form
         _grid.ClearSelection();
         // Do not jump while the user is reading older lines.
         if (atBottom) ScrollToBottom();
+    }
+
+    private void Highlight(DataGridViewRow row, bool newest)
+    {
+        row.DefaultCellStyle.BackColor = row.DefaultCellStyle.SelectionBackColor = newest ? Theme.Newest : Theme.Back;
+        _grid.Invalidate();
     }
 
     /// <summary>
@@ -378,17 +491,20 @@ internal sealed class MainForm : Form
             _ = StopAsync("辨識或翻譯引擎意外結束，請再按一次開始");
             return;
         }
-        var sound = _capture.Level > 0.003f ? "🔊 收到聲音" : "🔈 目前沒有聲音";
+        bool hearing = _capture.Level > 0.003f;
+        _sound.Text = hearing ? "● 收到聲音" : "○ 目前沒有聲音";
+        _sound.ForeColor = hearing ? Theme.Green : Theme.Muted;
+        _sound.Visible = true;
         var backlog = _pipeline.BacklogSeconds;
         var behind = backlog > 30 ? "　⚠ 跟不上影片，建議先暫停影片" : "";
         var language = _languageCode == "auto" ? "語言：自動" : "語言：" + _language.Text;
         var resource = _engines != null
             ? string.Format(CultureInfo.InvariantCulture, "記憶體 {0:0.0} GB", _engines.MemoryBytes / 1073741824.0)
             : string.Format(CultureInfo.InvariantCulture, "雲端用量（估計） {0:0}/{1:0}",
-                _cloud?.Usage.UsedToday ?? 0, UsageGuard.DailyCap);
+                _usage.UsedToday, UsageGuard.DailyCap);
         _status.Text = string.Format(CultureInfo.InvariantCulture,
-            "{0}　{1}　待辨識 {2:0} 秒　最近一句延遲 {3:0} 秒　{4}{5}\n{6}",
-            language, sound, backlog, _lastDelay, resource, behind, _note);
+            "{0}　待辨識 {1:0} 秒　最近一句延遲 {2:0} 秒　{3}{4}\n{5}",
+            language, backlog, _lastDelay, resource, behind, _note);
     }
 
     private async Task StopAsync(string message = "已停止", bool keepSubtitles = false)
@@ -406,7 +522,7 @@ internal sealed class MainForm : Form
         _pipeline = null;
         _engines?.Dispose();
         _engines = null;
-        _cloud = null;
+        _sound.Visible = false;
         if (!keepSubtitles || _grid.Rows.Count == 0)
         {
             _rows.Clear();

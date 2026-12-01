@@ -31,6 +31,7 @@ internal static class Layouts
         form.FormBorderStyle = FormBorderStyle.FixedDialog;
         form.StartPosition = FormStartPosition.CenterParent;
         form.MaximizeBox = form.MinimizeBox = false;
+        Theme.Apply(form);
         form.AutoSize = true;
         form.AutoSizeMode = AutoSizeMode.GrowAndShrink;
         var table = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Padding = new Padding(14) };
@@ -41,8 +42,12 @@ internal static class Layouts
     public static Label Text(string text) =>
         new() { Text = text, AutoSize = true, MaximumSize = new Size(620, 0), Margin = new Padding(3, 8, 3, 2) };
 
-    public static Button Button(string text) =>
-        new() { Text = text, AutoSize = true, Padding = new Padding(10, 3, 10, 3) };
+    public static Button Button(string text)
+    {
+        var button = new Button { Text = text, AutoSize = true, Padding = new Padding(10, 3, 10, 3) };
+        Theme.Style(button);
+        return button;
+    }
 }
 
 /// <summary>Enter the Cloudflare account id and token; pick and compare translation models.</summary>
@@ -69,6 +74,7 @@ internal sealed class CloudSettingsForm : Form
         Text = "雲端設定（Cloudflare 免費方案）";
         var table = Layouts.Table(this);
         _model.Items.AddRange(CloudModels.Translation.Select(m => (object)m.Name).ToArray());
+        Theme.Style(_model);
         _model.SelectedIndex = Array.IndexOf(CloudModels.Translation, CloudStore.Model);
         var save = Layouts.Button("儲存");
         var compare = Layouts.Button("比較翻譯模型");
