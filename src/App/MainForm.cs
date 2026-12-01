@@ -24,6 +24,8 @@ internal sealed class MainForm : Form
     private readonly UsageGuard _usage = new(CloudStore.UsageFile);
     private UsageForm? _usageForm;
     private readonly DataGridView _grid = new();
+    // Thai drawn through the Chinese font's fallback comes out tiny, so it gets its own font.
+    private readonly Font _thaiFont = new("Leelawadee UI", 15f);
     private readonly Dictionary<int, DataGridViewRow> _rows = new();
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 500 };
     private const int MaxRows = 500;
@@ -208,7 +210,12 @@ internal sealed class MainForm : Form
             log("newest subtitle visible: " + state);
         }
 
-        Size = new Size(980, 620);
+        Size = new Size(980, 190);
+        Location = new Point(0, Screen.FromControl(this).WorkingArea.Bottom - Height);
+        ExpandForSubtitles();
+        if (!Screen.FromControl(this).WorkingArea.Contains(Bounds) && Width <= Screen.FromControl(this).WorkingArea.Width)
+            throw new InvalidOperationException($"window left the screen: {Bounds}");
+        log("window stays on screen when it expands");
         foreach (var (original, chinese) in new[]
         {
             ("วันนี้เราจะมาสอนทำผัดไทยกันนะคะ", "（版面測試範例）今天我們要來教大家做泰式炒河粉喔。"),
@@ -394,7 +401,7 @@ internal sealed class MainForm : Form
             _capture.Status += s => Post(() => _note = s);
             _capture.Start();
 
-            Size = new Size(Width, Math.Max(Height, 620));
+            ExpandForSubtitles();
             _grid.Visible = true;
             _note = _modeName != "cloud" && _languageCode == "auto" ? "提示：知道影片語言時，在「影片語言」指定它，辨識會快很多。" : "";
             _lastDelay = 0;
@@ -411,6 +418,16 @@ internal sealed class MainForm : Form
                 _ = StopAsync("無法開始，請看錯誤訊息");
             }
         }
+    }
+
+    /// <summary>Makes room for subtitles without pushing the status bar off the screen.</summary>
+    private void ExpandForSubtitles()
+    {
+        if (WindowState != FormWindowState.Normal) return;
+        var area = Screen.FromControl(this).WorkingArea;
+        int height = Math.Min(Math.Max(Height, LogicalToDeviceUnits(620)), area.Height);
+        Size = new Size(Width, height);
+        if (Bottom > area.Bottom) Top = Math.Max(area.Top, area.Bottom - Height);
     }
 
     private async void StopWithReason(string reason, CancellationTokenSource session)
@@ -437,6 +454,7 @@ internal sealed class MainForm : Form
             if (_grid.Rows.Count > 0) Highlight(_grid.Rows[^1], false);
             row = _grid.Rows[_grid.Rows.Add(u.Original, "翻譯中…")];
             Highlight(row, true);
+            if (u.Original.Any(c => c is >= '\u0E00' and <= '\u0E7F')) row.Cells[0].Style.Font = _thaiFont;
             _rows[u.Id] = row;
         }
         if (u.Translation != null)
