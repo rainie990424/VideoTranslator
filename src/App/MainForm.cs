@@ -23,6 +23,8 @@ internal sealed class MainForm : Form
     // One shared record, so every cloud request and the usage window see the same numbers.
     private readonly UsageGuard _usage = new(CloudStore.UsageFile);
     private UsageForm? _usageForm;
+    private readonly Button _letterButton = new() { Text = "信件助理", AutoSize = true, Padding = new Padding(8, 4, 8, 4) };
+    private LetterForm? _letterForm;
     private readonly DataGridView _grid = new();
     // Thai drawn through the Chinese font's fallback comes out tiny, so it gets its own font.
     private readonly Font _thaiFont = new("Leelawadee UI", 15f);
@@ -62,6 +64,7 @@ internal sealed class MainForm : Form
         Theme.Style(_stop, text: Theme.Red);
         Theme.Style(_cloudSettings);
         Theme.Style(_usageButton);
+        Theme.Style(_letterButton);
         Theme.Style(_language);
         Theme.Style(_mode);
         _language.Items.AddRange(Languages.Select(l => (object)l.Name).ToArray());
@@ -82,10 +85,11 @@ internal sealed class MainForm : Form
             _start, _stop,
             new Label { Text = "影片語言", AutoSize = true, Margin = new Padding(14, 10, 2, 0) }, _language,
             new Label { Text = "模式", AutoSize = true, Margin = new Padding(14, 10, 2, 0) }, _mode,
-            _cloudSettings, _usageButton, _onTop,
+            _cloudSettings, _usageButton, _letterButton, _onTop,
         });
         _onTop.Margin = new Padding(10, 9, 2, 0);
         _usageButton.Click += (_, _) => OpenUsage();
+        _letterButton.Click += (_, _) => OpenLetters();
         _cloudSettings.Click += (_, _) => OpenCloudSettings();
 
         _grid.Dock = DockStyle.Fill;
@@ -189,6 +193,46 @@ internal sealed class MainForm : Form
             await Screenshot(settings, Path.Combine(shots, "ui-settings.png"), log);
             settings.Close();
         }
+        using (var letters = new LetterForm(new UsageGuard(), (_, _) => new SampleLetterChat()) { CloseWithoutAsking = true })
+        {
+            letters.Show(this);
+            Application.DoEvents();
+            letters.FillForTest("Please quote 100 units of XR-200B.", "已收到 XR-200B 100 台的詢價。");
+            await letters.ProcessAsync(analyseAgain: true, replyAsked: false);
+            var (output, canCopy) = letters.StateForTest();
+            int at = -1;
+            foreach (var heading in new[] { "A. ", "B. ", "C. ", "D. ", "E. " })
+            {
+                int next = output.IndexOf(Environment.NewLine + heading, StringComparison.Ordinal);
+                if (heading == "A. ") next = output.StartsWith(heading) ? 0 : -1;
+                if (next <= at && heading != "A. " || next < 0)
+                    throw new InvalidOperationException("letter result: section missing or out of order: " + heading);
+                at = next;
+            }
+            if (!canCopy) throw new InvalidOperationException("letter result: reply cannot be copied");
+            log("letter assistant shows A to E");
+            foreach (var size in new[] { letters.Size, letters.MinimumSize })
+            {
+                letters.Size = size;
+                Application.DoEvents();
+                foreach (var control in letters.ButtonsForTest())
+                {
+                    var inside = letters.RectangleToClient(control.RectangleToScreen(control.ClientRectangle));
+                    if (!control.Visible || !letters.ClientRectangle.Contains(inside))
+                        throw new InvalidOperationException($"letter window {size}: control cut off: {control.Text} {inside}");
+                }
+                log($"letter window controls fit: {size.Width}x{size.Height}");
+            }
+            letters.Size = new Size(Math.Min(1000, Screen.FromControl(this).WorkingArea.Width),
+                Math.Min(700, Screen.FromControl(this).WorkingArea.Height));
+            letters.Location = Screen.FromControl(this).WorkingArea.Location;
+            await Screenshot(letters, Path.Combine(shots, "ui-letter.png"), log);
+            letters.ChangeNotesForTest("改過的內容");
+            if (letters.StateForTest().CanCopyReply)
+                throw new InvalidOperationException("letter result: outdated reply can still be copied");
+            log("outdated reply cannot be copied");
+            letters.Close();
+        }
         var session = _cts = new CancellationTokenSource();
         SetRunning(true);
         _grid.Visible = true;
@@ -283,6 +327,16 @@ internal sealed class MainForm : Form
         log("Stop button clears subtitles and resets the window");
     }
 
+    /// <summary>Fixed replies for the window test; nothing is sent anywhere.</summary>
+    private sealed class SampleLetterChat : ILetterChat
+    {
+        public Task<ChatReply> AskAsync(string system, string user, CancellationToken ct) => Task.FromResult(new ChatReply(
+            user.StartsWith("Translate the following letter") ? "（版面測試範例）請提供 XR-200B 100 台的報價。"
+            : user.StartsWith("Analyse") ? "===B===\n・（版面測試範例）客戶詢價\n===E===\n・價格和交期需要確認"
+            : user.StartsWith("Write a business") ? "===C===\nDear Customer,\n\nWe have received your request for 100 units of XR-200B.\n\nBest regards,\n[Your name]\n===E===\n・價格和交期尚未回覆"
+            : "（版面測試範例）我們已收到您對 100 台 XR-200B 的詢價。", false));
+    }
+
     private static async Task Screenshot(Form form, string file, Action<string> log)
     {
         form.TopMost = true;
@@ -308,7 +362,8 @@ internal sealed class MainForm : Form
         dialog.ShowDialog(this);
         if (dialog.SavedKey != null) _cloudKey = dialog.SavedKey;
         if (dialog.KeyDeleted) _cloudKey = null;
-        if (dialog.CompareRequested && UnlockCloudKey()) _session = CompareAsync();
+        // Settings can also be opened from the letter window while subtitles are running.
+        if (dialog.CompareRequested && _cts == null && UnlockCloudKey()) _session = CompareAsync();
     }
 
     private bool UnlockCloudKey()
@@ -325,6 +380,28 @@ internal sealed class MainForm : Form
     }
 
     private CloudflareClient NewCloudClient() => new(_cloudKey!.AccountId, _cloudKey.Token, _usage);
+
+    private void OpenLetters()
+    {
+        if (_letterForm is { IsDisposed: false })
+        {
+            _letterForm.WindowState = FormWindowState.Normal;
+            _letterForm.Activate();
+            return;
+        }
+        _letterForm = new LetterForm(_usage, NewLetterChat);
+        _letterForm.Show(this);
+    }
+
+    private ILetterChat? NewLetterChat(CloudModel model, bool comparison)
+    {
+        if (!UnlockCloudKey()) return null;
+        // Long replies need more time. A timed out request may still be counted, so it is not resent.
+        var client = new CloudflareClient(_cloudKey!.AccountId, _cloudKey.Token, _usage,
+            timeoutSeconds: 180, retryAfterTimeout: false);
+        client.Usage.Reserve(0); // Fails at once if today's allowance is already used up.
+        return new CloudLetterChat(client, model, comparison);
+    }
 
     private void OpenUsage()
     {

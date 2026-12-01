@@ -1,0 +1,127 @@
+using System.Text.Json;
+using VideoTranslator.Core;
+
+/// <summary>Letter assistant tested with fake replies: nothing is sent to Cloudflare.</summary>
+static class LetterTests
+{
+    /// <summary>Answers by the kind of request and remembers what it was asked.</summary>
+    sealed class FakeChat(Func<string, int, ChatReply> reply) : ILetterChat
+    {
+        public readonly List<string> Asked = new();
+        public Task<ChatReply> AskAsync(string system, string user, CancellationToken ct)
+        {
+            Asked.Add(user);
+            return Task.FromResult(reply(user, Asked.Count));
+        }
+    }
+
+    static ChatReply Good(string user) => new(
+        user.StartsWith("Translate the following letter") ? "請提供 XR-200B 100 台的報價。"
+        : user.StartsWith("Analyse") ? "===B===\n- 詢價\n===E===\n- 價格"
+        : user.StartsWith("Write a business") ? "===C===\nWe received your request for 100 units of XR-200B.\n===E===\n- 價格尚未確認"
+        : "我們收到您對 100 台 XR-200B 的需求。", false);
+
+    const string Letter = "Please quote 100 units of XR-200B.";
+    const string Notes = "已收到 XR-200B 100 台的詢價。SECRET-NOTE";
+
+    public static async Task RunAsync(Action<string, bool> check,
+        Func<CloudTests.Fake, UsageGuard?, Func<int, CancellationToken, Task>?, CloudflareClient> makeClient)
+    {
+        var longLetter = string.Join("\n\n", Enumerable.Range(1, 40)
+            .Select(i => $"Paragraph {i}. " + new string('a', 300) + ". End."));
+        var pieces = LetterText.Split(longLetter);
+        check("long letter is split without losing a character", pieces.Count > 3
+            && pieces.All(x => x.Length <= LetterText.ChunkLength) && string.Concat(pieces) == longLetter);
+        var solid = new string('字', 6000);
+        check("text without any break is still split safely", string.Concat(LetterText.Split(solid)) == solid);
+
+        check("sections are read", LetterText.Sections("**===B===**\r\n甲\r\n===E===\r\n乙", "BE") is { } s
+            && s['B'] == "甲" && s['E'] == "乙");
+        check("missing or doubled markers are refused", LetterText.Sections("===B===\n甲", "BE") == null
+            && LetterText.Sections("===C===\na\n===C===\nb\n===E===\nc", "CE") == null);
+
+        check("same numbers in another format pass",
+            NumberCheck.Warnings("來信", "Price USD 1,200,000 for XR-200B, 24V", "譯文",
+                "XR-200B（24 V）價格為 1200000 美元（２４Ｖ）").Count == 0);
+        check("changed model number is reported",
+            NumberCheck.Missing("model XR-200B", "型號 XR-200D").Contains("XR-200B"));
+        check("changed amount is reported", NumberCheck.Missing("500 pcs", "50 個").Contains("500")
+            && NumberCheck.Added("50 個", "500 pcs").Contains("50"));
+
+        var chat = new FakeChat((u, _) => Good(u));
+        var assistant = new LetterAssistant(chat);
+        var analysis = await assistant.AnalyzeAsync(Letter, _ => { }, default);
+        check("analysis gives A, B and E", analysis.Translation.Contains("XR-200B") && analysis.Analysis == "- 詢價"
+            && analysis.Pending == "- 價格" && analysis.Warnings.Count == 0);
+        var reply = await assistant.ReplyAsync(Letter, Notes.Replace("SECRET-NOTE", ""), "英文", analysis.Pending, _ => { }, default);
+        check("reply gives C, D and updated E", reply.DraftUsable && reply.Draft.StartsWith("We received")
+            && reply.BackTranslation.StartsWith("我們收到") && reply.Pending == "- 價格尚未確認" && reply.Warnings.Count == 0);
+
+        chat = new FakeChat((u, _) => Good(u));
+        await new LetterAssistant(chat).ReplyAsync(Letter, Notes, "日文", "- 價格", _ => { }, default);
+        check("back translation never sees the notes or the letter", chat.Asked.Count == 2
+            && chat.Asked[0].Contains("SECRET-NOTE") && chat.Asked[0].Contains("in Japanese")
+            && !chat.Asked[1].Contains("SECRET-NOTE") && !chat.Asked[1].Contains("<letter>"));
+
+        chat = new FakeChat((u, _) => Good(u));
+        await new LetterAssistant(chat).ReplyAsync(Letter, "  ", LetterAssistant.SameLanguage, "", _ => { }, default);
+        check("empty notes ask only for an acknowledgement",
+            chat.Asked[0].Contains("Write only a short note that acknowledges"));
+
+        var invented = await new LetterAssistant(new FakeChat((u, _) => u.StartsWith("Write a business")
+            ? new("===C===\nWe will ship 100 units of XR-200B on day 15.\n===E===\n無", false) : Good(u)))
+            .ReplyAsync(Letter, "收到 100 台 XR-200B 的詢價", "英文", "", _ => { }, default);
+        check("a number nobody gave is reported",
+            invented.Warnings.Any(w => w.Contains("回覆（C）多出的數字") && w.Contains("15")));
+
+        var messy = await new LetterAssistant(new FakeChat((_, _) => new("Sure! Here is a reply.", false)))
+            .ReplyAsync(Letter, Notes, "英文", "", _ => { }, default);
+        check("reply without markers cannot be copied", !messy.DraftUsable && messy.Warnings.Count > 0);
+
+        var cut = await new LetterAssistant(new FakeChat((u, _) => Good(u) with { Truncated = true }))
+            .AnalyzeAsync(Letter, _ => { }, default);
+        check("cut off reply is reported", cut.Warnings.Any(w => w.Contains("截斷")));
+
+        var noBack = await new LetterAssistant(new FakeChat((u, n) => n == 2
+            ? throw new HttpRequestException("offline") : Good(u)))
+            .ReplyAsync(Letter, Notes, "英文", "", _ => { }, default);
+        check("failed back translation keeps C but blocks copying",
+            !noBack.DraftUsable && noBack.Draft.Length > 0 && noBack.BackTranslation == "（未產生）");
+
+        chat = new FakeChat((u, _) => Good(u));
+        await new LetterAssistant(chat).AnalyzeAsync(longLetter, _ => { }, default);
+        check("every piece of a long letter is translated",
+            chat.Asked.Count(a => a.StartsWith("Translate the following letter")) == pieces.Count);
+
+        // The Windows character table must not rewrite Japanese names.
+        var japanese = await new LetterAssistant(new FakeChat((u, _) => Good(u)), _ => "CHANGED")
+            .AnalyzeAsync("株式会社テストです。", _ => { }, default);
+        check("Japanese letters skip the character conversion", japanese.Translation != "CHANGED");
+
+        const string Ok = "{\"choices\":[{\"message\":{\"content\":\"<think>x</think>好\"},\"finish_reason\":\"length\"}],"
+            + "\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":500}}";
+        var fake = new CloudTests.Fake(_ => (200, Ok));
+        var usage = new UsageGuard();
+        var big = LetterModels.All[1];
+        var cloud = new CloudLetterChat(makeClient(fake, usage, null), big);
+        var answer = await cloud.AskAsync("rules", "text", default);
+        usage.RecordLetter();
+        double expected = (1000 * big.InputPerMillion + 500 * big.OutputPerMillion) / 1e6;
+        var report = usage.Report();
+        check("cloud letter reply read", answer == new ChatReply("好", true)
+            && fake.Url.EndsWith("/ai/v1/chat/completions"));
+        check("letter use is recorded separately", report.Letters == 1 && report.Translations == 0
+            && Math.Abs(report.LetterNeurons - expected) < 0.001 && Math.Abs(report.Neurons - expected) < 0.001
+            && report.Models[big.Id].Requests == 1);
+        using (var sent = JsonDocument.Parse(fake.Body))
+            check("letter request has system rules and a long enough reply",
+                sent.RootElement.GetProperty("messages")[0].GetProperty("role").GetString() == "system"
+                && sent.RootElement.GetProperty("max_tokens").GetInt32() == 6000);
+
+        var tooLong = new FakeChat((u, _) => Good(u));
+        bool refused = false;
+        try { await new LetterAssistant(tooLong).AnalyzeAsync(new string('a', 20001), _ => { }, default); }
+        catch (ArgumentException) { refused = true; }
+        check("oversized letter is refused before sending", refused && tooLong.Asked.Count == 0);
+    }
+}

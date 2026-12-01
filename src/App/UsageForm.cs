@@ -12,7 +12,7 @@ internal sealed class UsageForm : Form
     private readonly UsageGuard _usage;
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 1000 };
     private readonly Label _state;
-    private readonly Label _used, _remaining, _left, _minutes, _count, _reset, _extra;
+    private readonly Label _used, _remaining, _left, _minutes, _count, _letters, _reset, _extra;
     private readonly DataGridView _models = new();
 
     public UsageForm(UsageGuard usage)
@@ -41,6 +41,7 @@ internal sealed class UsageForm : Form
         _left = Row("大約還能翻譯");
         _minutes = Row("今日語音辨識分鐘數");
         _count = Row("今日翻譯次數");
+        _letters = Row("今日信件處理");
         _reset = Row("距離額度重置");
 
         _models.ReadOnly = true;
@@ -63,7 +64,7 @@ internal sealed class UsageForm : Form
         _extra = Layouts.Text("");
         var note = Layouts.Text(
             "這些是本程式記在這支 USB 上的估計值，看不到其他電腦或程式的用量，實際額度以 Cloudflare 為準。\n"
-            + "翻譯次數是成功翻譯的字幕句數，不含模型比較；請求次數包含重試。分鐘數是成功辨識的音訊長度。");
+            + "翻譯次數是成功翻譯的字幕句數，不含信件和模型比較；請求次數包含重試。分鐘數是成功辨識的音訊長度。");
         note.ForeColor = Theme.Muted;
         var close = Layouts.Button("關閉");
         close.Click += (_, _) => Close();
@@ -83,7 +84,7 @@ internal sealed class UsageForm : Form
 
     private static string ModelName(string id) => id == CloudModels.SpeechId
         ? "Whisper large-v3-turbo（辨識）"
-        : (CloudModels.Translation.FirstOrDefault(m => m.Id == id)?.Name ?? id) + "（翻譯）";
+        : (CloudModels.Translation.Concat(LetterModels.All).FirstOrDefault(m => m.Id == id)?.Name ?? id) + "（文字）";
 
     private void RefreshValues()
     {
@@ -102,6 +103,7 @@ internal sealed class UsageForm : Form
             : "辨識滿 2 分鐘後顯示粗估";
         _minutes.Text = (r.SpeechSeconds / 60).ToString("0.0", CultureInfo.InvariantCulture) + " 分鐘";
         _count.Text = Number(r.Translations) + " 次";
+        _letters.Text = $"{Number(r.Letters)} 封，信件約用 {Number(r.LetterNeurons)} Neurons";
         var wait = r.UntilReset;
         _reset.Text = $"{(int)wait.TotalHours} 小時 {wait.Minutes} 分 {wait.Seconds} 秒"
             + $"（這台電腦時間 {r.ResetUtc.ToLocalTime():M/d HH:mm}）";

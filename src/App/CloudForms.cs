@@ -15,6 +15,14 @@ internal static class CloudStore
         set { Directory.CreateDirectory(Dir); File.WriteAllText(ModelFile, value.Id); }
     }
 
+    private static string LetterModelFile => Path.Combine(Dir, "letter-model.txt");
+
+    public static CloudModel LetterModel
+    {
+        get => LetterModels.Find(File.Exists(LetterModelFile) ? File.ReadAllText(LetterModelFile).Trim() : null);
+        set { Directory.CreateDirectory(Dir); File.WriteAllText(LetterModelFile, value.Id); }
+    }
+
     public static void SaveKey(byte[] data)
     {
         Directory.CreateDirectory(Dir);

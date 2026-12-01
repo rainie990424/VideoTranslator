@@ -12,7 +12,7 @@ static class CloudTests
     const string ChatOk = "{\"choices\":[{\"message\":{\"content\":\"你好\"}}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":50}}";
     static string Error(int code) => "{\"success\":false,\"errors\":[{\"code\":" + code + ",\"message\":\"x\"}]}";
 
-    sealed class Fake(Func<int, (int Status, string Body)> reply) : HttpMessageHandler
+    public sealed class Fake(Func<int, (int Status, string Body)> reply) : HttpMessageHandler
     {
         public int Count;
         public string Url = "", Auth = "", Body = "";
@@ -178,6 +178,8 @@ static class CloudTests
         check("usage: next day starts from zero",
             new UsageGuard(statsFile, () => now.AddHours(2)).Report() is { Neurons: 0, Translations: 0, SpeechSeconds: 0 });
         Directory.Delete(statsDir, true);
+
+        await LetterTests.RunAsync(check, (fake, usage, wait) => Client(fake, usage, wait));
 
         var key = new CloudKey(Account, Token);
         var sealed1 = KeyVault.Seal(key, "correct horse");

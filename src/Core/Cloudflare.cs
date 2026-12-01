@@ -38,7 +38,7 @@ public sealed record ModelUsage(int Requests, double Neurons);
 public sealed record UsageReport(
     double Neurons, double SpeechSeconds, int Translations, double ComparisonNeurons,
     IReadOnlyDictionary<string, ModelUsage> Models, bool ServiceSaidUsedUp, bool CapReached,
-    bool Unreadable, DateTime ResetUtc, TimeSpan UntilReset)
+    bool Unreadable, DateTime ResetUtc, TimeSpan UntilReset, int Letters = 0, double LetterNeurons = 0)
 {
     public bool Stopped => ServiceSaidUsedUp || CapReached || Unreadable;
     public double RemainingToCap => Stopped ? 0 : Math.Max(0, UsageGuard.DailyCap - Neurons);
@@ -56,7 +56,7 @@ public sealed record UsageReport(
         get
         {
             double minutes = SpeechSeconds / 60;
-            double live = Models.Values.Sum(m => m.Neurons) - ComparisonNeurons;
+            double live = Models.Values.Sum(m => m.Neurons) - ComparisonNeurons - LetterNeurons;
             return minutes >= 2 && live > 0 ? RemainingToCap / (live / minutes) : null;
         }
     }
@@ -74,7 +74,8 @@ public sealed class UsageGuard
 
     private sealed record State(string Day, double Neurons, bool Exhausted,
         double SpeechSeconds = 0, int Translations = 0, double ComparisonNeurons = 0,
-        Dictionary<string, ModelUsage>? Models = null, bool CapReached = false, bool Unreadable = false);
+        Dictionary<string, ModelUsage>? Models = null, bool CapReached = false, bool Unreadable = false,
+        int Letters = 0, double LetterNeurons = 0);
 
     private readonly object _lock = new();
     private readonly string? _file;
@@ -110,7 +111,7 @@ public sealed class UsageGuard
             var reset = DateTime.SpecifyKind(now.Date.AddDays(1), DateTimeKind.Utc);
             return new UsageReport(s.Neurons, s.SpeechSeconds, s.Translations, s.ComparisonNeurons,
                 new Dictionary<string, ModelUsage>(s.Models ?? new()), s.Exhausted, s.CapReached,
-                s.Unreadable, reset, reset - now);
+                s.Unreadable, reset, reset - now, s.Letters, s.LetterNeurons);
         }
     }
 
@@ -169,6 +170,18 @@ public sealed class UsageGuard
         lock (_lock) { var s = Current(); Save(s with { ComparisonNeurons = s.ComparisonNeurons + neurons }); }
     }
 
+    /// <summary>Neurons spent by the letter assistant, also kept out of the video estimate.</summary>
+    public void RecordLetterSpend(double neurons)
+    {
+        lock (_lock) { var s = Current(); Save(s with { LetterNeurons = s.LetterNeurons + neurons }); }
+    }
+
+    /// <summary>One customer letter analysed.</summary>
+    public void RecordLetter()
+    {
+        lock (_lock) { var s = Current(); Save(s with { Letters = s.Letters + 1 }); }
+    }
+
     public void MarkExhausted()
     {
         lock (_lock) Save(Current() with { Exhausted = true });
@@ -204,11 +217,13 @@ public sealed class CloudflareClient
     private readonly string _token;
     private readonly Func<int, CancellationToken, Task> _wait;
     private int _failedInARow;
+    private readonly int _timeoutSeconds;
+    private readonly bool _retryAfterTimeout;
 
     public UsageGuard Usage { get; }
 
     public CloudflareClient(string accountId, string token, UsageGuard usage, HttpMessageHandler? handler = null,
-        Func<int, CancellationToken, Task>? wait = null)
+        Func<int, CancellationToken, Task>? wait = null, int timeoutSeconds = 60, bool retryAfterTimeout = true)
     {
         if (!IsValidAccountId(accountId)) throw new FatalServiceException("帳號 ID 格式不對（應該是 32 個英數字元）。");
         if (!IsValidToken(token)) throw new FatalServiceException("API 權杖格式不對，請重新複製。");
@@ -219,8 +234,10 @@ public sealed class CloudflareClient
         _http = new HttpClient(handler ?? new SocketsHttpHandler { AllowAutoRedirect = false })
         {
             BaseAddress = new Uri("https://api.cloudflare.com/client/v4/accounts/"),
-            Timeout = TimeSpan.FromSeconds(60),
+            Timeout = TimeSpan.FromSeconds(timeoutSeconds),
         };
+        _timeoutSeconds = timeoutSeconds;
+        _retryAfterTimeout = retryAfterTimeout;
     }
 
     public static bool IsValidAccountId(string id) => id.Length == 32 && id.All(char.IsAsciiHexDigit);
@@ -278,7 +295,8 @@ public sealed class CloudflareClient
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
-                problem = "Cloudflare 超過 60 秒沒有回應";
+                problem = $"Cloudflare 超過 {_timeoutSeconds} 秒沒有回應";
+                if (!_retryAfterTimeout) break;
             }
             if (attempt < MaxAttempts) await _wait(attempt, ct);
         }
