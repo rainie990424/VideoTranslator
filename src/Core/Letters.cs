@@ -417,7 +417,7 @@ public sealed class LetterAssistant(ILetterChat chat, Func<string, string>? toTr
 
         status("分析客戶需求（B、E）…");
         var analysis = await chat.AskAsync(Rules,
-            $"Analyse the customer letter. Write in {Chinese}, as bullet points. Do not repeat these "
+            $"Analyse the customer letter. Write ONLY in {Chinese} (never in the letter's language), as bullet points. Do not repeat these "
             + "instructions in the answer. Use only what the letter says: never add a year, date, number, name "
             + "or fact that is not in it. Keep company and person names as written. Output exactly two "
             + "sections, each starting with its marker on its own line:\n"
@@ -436,19 +436,40 @@ public sealed class LetterAssistant(ILetterChat chat, Func<string, string>? toTr
 
         var a = translation.ToString();
         warnings.AddRange(NumberCheck.Warnings("來信", letter, "翻譯（A）", a));
-        return new LetterAnalysis(a,
-            Tidy(sections?['B'] ?? analysis.Text, letter),
-            sections == null ? "（未能分開，請看 B）" : Tidy(LetterText.DropStrayNone(sections['E']), letter),
-            warnings.Concat(DraftCheck.AddedYears("翻譯與分析（A、B、E）", a + "\n" + analysis.Text, letter))
-                .Concat(DraftCheck.NotChinese("分析（B、E）", analysis.Text)).ToList());
+        var bText = Tidy(sections?['B'] ?? analysis.Text, letter);
+        var eText = sections == null ? "（未能分開，請看 B）" : Tidy(LetterText.DropStrayNone(sections['E']), letter);
+        bText = await EnsureChineseAsync(bText, "B", warnings, ct);
+        if (sections != null) eText = await EnsureChineseAsync(eText, "E", warnings, ct);
+        return new LetterAnalysis(a, bText, eText,
+            warnings.Concat(DraftCheck.AddedYears("翻譯與分析（A、B、E）", a + "\n" + bText + "\n" + eText, letter))
+                .Concat(DraftCheck.NotChinese("分析（B）", bText)).Concat(DraftCheck.NotChinese("分析（E）", eText)).ToList());
+    }
+
+    private async Task<string> EnsureChineseAsync(string text, string label, List<string> warnings, CancellationToken ct)
+    {
+        if (DraftCheck.NotChinese(label, text).Count == 0) return text;
+        try
+        {
+            var again = await chat.AskAsync(Rules,
+                $"Translate the following text into {Chinese}. Keep the bullets and every item. Keep names, model "
+                + "numbers and terms exactly as written. Output only the translation.\n\n" + Tag("draft", text), ct);
+            if (again.Truncated) return text;
+            warnings.Add($"{label} 原本不是中文，已自動翻成中文。");
+            return LetterText.DropStrayNone(Tidy(StripTags(again.Text), text));
+        }
+        catch (Exception e) when (e is not (OperationCanceledException or FatalServiceException or QuotaExhaustedException))
+        {
+            return text;
+        }
     }
 
     /// <summary>Sections C, D and an updated E. D is made from C alone, without the notes.</summary>
     public async Task<LetterReply> ReplyAsync(string letter, string notes, string language, string pending,
-        Action<string> status, CancellationToken ct)
+        Action<string> status, CancellationToken ct, string signature = "")
     {
         RequireLetter(letter);
         notes = notes.Trim();
+        signature = signature.Trim();
         if (notes.Length > LetterText.MaxLetterLength) throw new ArgumentException("回覆內容太長，請分次處理。");
         var warnings = new List<string>();
         var target = language.Trim() switch
@@ -463,7 +484,10 @@ public sealed class LetterAssistant(ILetterChat chat, Func<string, string>? toTr
         status("確認寄件人與收件人…");
         var parties = await FindPartiesAsync(letter, ct);
         if (parties == null) warnings.Add("程式沒能判斷誰寄給誰，無法自動檢查收件人和署名，請特別核對。");
+        if (parties != null) parties = Verified(parties, letter);
         var who = parties == null ? "" : PartiesText(parties);
+        if (signature.Length > 0)
+            who += $"Sign the reply with exactly this signature block and nothing else: {signature}\n";
 
         status("撰寫回覆（C）…");
         var content = notes.Length == 0
@@ -472,7 +496,9 @@ public sealed class LetterAssistant(ILetterChat chat, Func<string, string>? toTr
               + "no dates."
             : "Turn the user's reply notes (in Chinese) into the reply. Include every point of the notes, "
               + "including every apology and thanks in them. Add no facts, promises, dates, amounts, causes or "
-              + "conclusions that are not in the notes. If the letter asks something the notes do not answer, do "
+              + "conclusions that are not in the notes. In particular never write that we will confirm, check, "
+              + "verify, investigate or reply about anything unless the notes say so. Use the same term for the "
+              + "same thing as the letter does. If the letter asks something the notes do not answer, do "
               + "not answer it, do not mention it in the reply, and do not promise to check, confirm or reply "
               + "about it; list it in E.";
         var answer = await chat.AskAsync(Rules,
@@ -481,7 +507,8 @@ public sealed class LetterAssistant(ILetterChat chat, Func<string, string>? toTr
             + "recipient. Address the reply to the person and company who sent that letter. Sign it as the "
             + "recipient: the recipient company's name if the letter gives it, and a placeholder such as "
             + "[Your name]. Never sign with the sender's name or company, and never address the reply to our "
-            + "own company. Never invent names, titles or company names, and do not assume anyone's gender.\n"
+            + "own company. Never invent names, titles or company names, and do not assume anyone's gender. Never use a third party "
+            + "named in the letter (a customer's customer, a maker, a forwarded sender) as addressee or signer.\n"
             + "Output only the salutation, body, closing and signature: no address block, date line or subject "
             + "line.\n"
             + "Do not add words about speed or timing that the notes lack (immediately, promptly, as soon as "
@@ -500,7 +527,9 @@ public sealed class LetterAssistant(ILetterChat chat, Func<string, string>? toTr
             + "===C===\nthe reply letter only, with no notes or explanations\n"
             + $"===E===\nIn {Chinese} (never in the language of the letter), as bullet points, what still needs to be confirmed: items in <pending> "
             + "that the notes do not settle, questions and deadlines of the letter that the notes do not answer, "
-            + "and anything unclear or contradictory in the notes. Write 「無」 only if there is nothing at all.\n\n"
+            + "and anything unclear or contradictory in the notes, including ambiguous terms in the letter "
+            + "(for example a unit or count that could mean two things). Do not list checks of what the customer "
+            + "merely states, or of general procedures the letter does not ask about. Write 「無」 only if there is nothing at all.\n\n"
             + Tag("letter", letter) + "\n\n" + Tag("notes", notes) + "\n\n" + Tag("pending", pending), ct);
         if (answer.Truncated) warnings.Add("C、E：" + Cut);
         var sections = LetterText.Sections(answer.Text, "CE");
@@ -570,6 +599,27 @@ public sealed class LetterAssistant(ILetterChat chat, Func<string, string>? toTr
                 + "。請再按「產生回覆」重新產生。");
             usable = false;
         }
+        if (!chinese && back != "（未產生）")
+        {
+            try
+            {
+                var audit = await chat.AskAsync(Rules,
+                    "Compare the reply with the user's notes. The notes (Chinese) are the only allowed content, plus "
+                    + "greetings and closing phrases. List every commitment, promise, check, verification or fact in "
+                    + "<reply> that the notes do not say, one per line starting with EXTRA: and written in "
+                    + $"{Chinese}. If there is none, output only OK.\n\n" + Tag("notes", notes.Length == 0 ? "(none)" : notes)
+                    + "\n\n" + Tag("reply", back), ct);
+                var extras = audit.Text.Split('\n').Select(l => l.Trim())
+                    .Where(l => l.StartsWith("EXTRA", StringComparison.OrdinalIgnoreCase)).ToList();
+                if (extras.Count > 0)
+                {
+                    warnings.Add("回覆（C）疑似多出你沒寫的承諾或內容，已禁止複製，請再按「產生回覆」：  "
+                        + string.Join("；", extras.Select(x => x.Length > 5 ? x[5..].Trim(' ', ':', '：') : x)));
+                    usable = false;
+                }
+            }
+            catch (Exception e) when (e is not (OperationCanceledException or FatalServiceException or QuotaExhaustedException)) { }
+        }
         warnings.AddRange(DraftCheck.AddedApology(notes, draft));
         warnings.AddRange(DraftCheck.AddedDates(notes, draft));
         warnings.AddRange(DraftCheck.NotChinese("待確認事項（E）", newPending));
@@ -609,6 +659,13 @@ public sealed class LetterAssistant(ILetterChat chat, Func<string, string>? toTr
         }
     }
 
+    // A name the model returns must really appear in the letter; otherwise it is dropped.
+    private static Parties Verified(Parties p, string letter)
+    {
+        string Keep(string v) => v.Length > 0 && letter.Contains(v, StringComparison.OrdinalIgnoreCase) ? v : "";
+        return new Parties(Keep(p.SenderName), Keep(p.SenderCompany), Keep(p.RecipientName), Keep(p.RecipientCompany));
+    }
+
     private static string PartiesText(Parties p)
     {
         static string Who(string name, string company) =>
@@ -622,8 +679,10 @@ public sealed class LetterAssistant(ILetterChat chat, Func<string, string>? toTr
         if (recipient.Length > 0)
             text.Add($"The letter was addressed to {recipient}, which is us. Your reply is written on behalf of "
                 + $"them and signed for them with the placeholder [Your name]; never address the reply to {recipient}.");
-        text.Add("The salutation names only the person it goes to (for example \"Dear Alex Morgan,\" or "
-            + "\"[company] [name]様\"), with no job title or company inside an English greeting.");
+        text.Add("The salutation names only the person it goes to (for example \"Dear Alex Morgan,\"; in "
+            + "Japanese the company on one line, then the name followed by 様), using only names that appear in "
+            + "the letter and never a bracketed placeholder for the addressee, with no job title or company "
+            + "inside an English greeting.");
         return string.Join(" ", text) + "\n";
     }
 

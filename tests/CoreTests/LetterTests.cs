@@ -61,9 +61,27 @@ static class LetterTests
 
         chat = new FakeChat((u, _) => Good(u));
         await new LetterAssistant(chat).ReplyAsync(Letter, Notes, "日文", "- 價格", _ => { }, default);
-        check("back translation never sees the notes or the letter", chat.Asked.Count == 3
+        check("back translation never sees the notes or the letter", chat.Asked.Count == 4
             && chat.Asked[1].Contains("SECRET-NOTE") && chat.Asked[1].Contains("in Japanese")
             && !chat.Asked[2].Contains("SECRET-NOTE") && !chat.Asked[2].Contains("<letter>"));
+
+        chat = new FakeChat((u, _) => Good(u));
+        await new LetterAssistant(chat).ReplyAsync(Letter, Notes, "英文", "", _ => { }, default, "Ann Lee\nZeta Works Ltd.");
+        check("signature block and no placeholder example reach the prompt", chat.Asked[1].Contains("Ann Lee")
+            && !chat.Asked[1].Contains("[company] [name]"));
+
+        chat = new FakeChat((u, _) => u.StartsWith("Read the letter") ? new ChatReply("SENDER_NAME: Ghost Person\nSENDER_COMPANY: Alpha Trading Co.\nRECIPIENT_NAME: UNKNOWN\nRECIPIENT_COMPANY: UNKNOWN", false) : Good(u));
+        await new LetterAssistant(chat).ReplyAsync(Letter, Notes, "英文", "", _ => { }, default);
+        check("party names missing from the letter are dropped", !chat.Asked[1].Contains("Ghost Person"));
+
+        chat = new FakeChat((u, _) => u.StartsWith("Compare the reply") ? new ChatReply("EXTRA: 承諾會確認鐵心", false) : Good(u));
+        var blocked = await new LetterAssistant(chat).ReplyAsync(Letter, Notes, "英文", "", _ => { }, default);
+        check("promise not in the notes blocks copying", !blocked.DraftUsable && blocked.Warnings.Any(w => w.Contains("鐵心")));
+
+        chat = new FakeChat((u, _) => u.StartsWith("Analyse") ? new ChatReply("===B===\n- お客様は見積を希望\n===E===\n- 価格", false)
+            : u.StartsWith("Translate the following text") ? new ChatReply("- 客戶希望報價", false) : Good(u));
+        var jp = await new LetterAssistant(chat).AnalyzeAsync(Letter, _ => { }, default);
+        check("analysis B and E are translated to Chinese", jp.Analysis == "- 客戶希望報價" && jp.Pending == "- 客戶希望報價");
 
         chat = new FakeChat((u, _) => Good(u));
         await new LetterAssistant(chat).ReplyAsync(Letter, "  ", LetterAssistant.SameLanguage, "", _ => { }, default);

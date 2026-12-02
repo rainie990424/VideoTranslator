@@ -18,6 +18,7 @@ internal sealed class LetterForm : Form
     private readonly TextBox _output = Box(true);
     private readonly TextBox _warnings = Box(true);
     private readonly ComboBox _language = new() { DropDownStyle = ComboBoxStyle.DropDown, Width = 150 };
+    private readonly TextBox _signature = new() { Width = 300 };
     private readonly ComboBox _model = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 270 };
     private readonly Button _analyse = Layouts.Button("翻譯與分析");
     private readonly Button _write = Layouts.Button("產生回覆");
@@ -55,6 +56,8 @@ internal sealed class LetterForm : Form
         _model.SelectedIndex = Array.IndexOf(LetterModels.All, CloudStore.LetterModel);
         Theme.Style(_language);
         Theme.Style(_model);
+        Theme.Style(_signature);
+        try { _signature.Text = CloudStore.Signature.Replace("\r", "").Replace("\n", " / "); } catch { }
         Theme.Style(_analyse, Theme.Accent, Color.White);
         Theme.Style(_write, Theme.Accent, Color.White);
         _warnings.ForeColor = Theme.Yellow;
@@ -67,6 +70,7 @@ internal sealed class LetterForm : Form
             (_notes, 38f),
             (Flow(Caption("回覆語言"), _language), null),
             (Flow(Caption("模型"), _model), null),
+            (Flow(Caption("我方署名（選填，例：王小明 / ○○公司，會存在 USB）"), _signature), null),
             (Flow(_analyse, _write, _cancel), null));
         var right = Column(
             (Caption("結果"), null),
@@ -108,6 +112,8 @@ internal sealed class LetterForm : Form
         };
         _compare.Click += async (_, _) => await CompareAsync();
         _model.SelectedIndexChanged += (_, _) => SaveModel();
+        _signature.Leave += (_, _) => { try { CloudStore.Signature = _signature.Text.Replace(" / ", "\n"); } catch { } };
+        _signature.TextChanged += (_, _) => Outdate();
         _letter.TextChanged += (_, _) =>
         {
             if (_analysis == null && _reply == null) return;
@@ -190,7 +196,7 @@ internal sealed class LetterForm : Form
     private void SetBusy(bool busy)
     {
         _letter.ReadOnly = _notes.ReadOnly = busy;
-        _language.Enabled = _model.Enabled = !busy;
+        _language.Enabled = _model.Enabled = _signature.Enabled = !busy;
         _analyse.Enabled = _write.Enabled = _clear.Enabled = _compare.Enabled = !busy;
         _cancel.Enabled = busy;
         _copyAll.Enabled = !busy && _analysis != null;
@@ -262,7 +268,7 @@ internal sealed class LetterForm : Form
                 _reply = null;
                 _replyOutdated = false;
                 Render();
-                var reply = await assistant.ReplyAsync(letter, notes, _language.Text, _analysis.Pending, Status, cts.Token);
+                var reply = await assistant.ReplyAsync(letter, notes, _language.Text, _analysis.Pending, Status, cts.Token, _signature.Text.Replace(" / ", "\n"));
                 if (IsDisposed) return;
                 _reply = reply;
                 Render();
