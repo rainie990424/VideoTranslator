@@ -80,8 +80,8 @@ static class LetterTests
 
         chat = new FakeChat((u, _) => u.StartsWith("Analyse") ? new ChatReply("===B===\n- お客様は見積を希望\n===E===\n- 価格", false)
             : u.StartsWith("Translate the following text") ? new ChatReply("- 客戶希望報價", false) : Good(u));
-        var jp = await new LetterAssistant(chat).AnalyzeAsync(Letter, _ => { }, default);
-        check("analysis B and E are translated to Chinese", jp.Analysis == "- 客戶希望報價" && jp.Pending == "- 客戶希望報價");
+        var ja = await new LetterAssistant(chat).AnalyzeAsync(Letter, _ => { }, default);
+        check("analysis B and E are translated to Chinese", ja.Analysis == "- 客戶希望報價" && ja.Pending == "- 客戶希望報價");
 
         chat = new FakeChat((u, _) => Good(u));
         await new LetterAssistant(chat).ReplyAsync(Letter, "  ", LetterAssistant.SameLanguage, "", _ => { }, default);
