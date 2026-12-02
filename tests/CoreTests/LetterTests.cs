@@ -117,6 +117,21 @@ static class LetterTests
             DraftCheck.NotChinese("E", "・12月12日までに原因分析および再発防止策の報告を完了できるかの確認").Count == 1
             && DraftCheck.NotChinese("E", "- 確認 CN-08F 的原因").Count == 0);
 
+        check("dates the notes lack are reported, other spellings of the same date are not",
+            DraftCheck.AddedDates("已收到", "原因と再発防止策を12月12日までに").Single().Contains("12月12日")
+            && DraftCheck.AddedDates("12月12日前回覆", "We reply by 12 December. On November 18 we").Count == 1
+            && DraftCheck.AddedDates("11月18日收到", "received on November 18").Count == 0
+            && DraftCheck.AddedDates("11月18日收到", "received on 18 November").Count == 0);
+        var kana = await new LetterAssistant(new FakeChat((u, _) => u.StartsWith("Write a business")
+            ? new("===C===\nOK reply\n===E===\n・原因および再発防止策のご報告を完了できるかの確認", false) : Good(u)))
+            .ReplyAsync(Letter, "已收到", "英文", "", _ => { }, default);
+        check("Japanese list E is translated to Chinese automatically",
+            !kana.Pending.Any(c => c is >= 'ぁ' and <= 'ヺ') && kana.Warnings.Any(w => w.Contains("已自動翻成中文")));
+        chat = new FakeChat((u, _) => Good(u));
+        await new LetterAssistant(chat).ReplyAsync(Letter, "已收到", "英文", "", _ => { }, default);
+        check("reply asks not to mention unanswered points; back translation keeps the actor",
+            chat.Asked[1].Contains("do not mention it in the reply") && chat.Asked[2].Contains("never change the actor"));
+
         var messy = await new LetterAssistant(new FakeChat((_, _) => new("Sure! Here is a reply.", false)))
             .ReplyAsync(Letter, Notes, "英文", "", _ => { }, default);
         check("reply without markers cannot be copied", !messy.DraftUsable && messy.Warnings.Count > 0);

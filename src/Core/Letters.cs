@@ -172,7 +172,7 @@ public static class NumberCheck
         "July", "August", "September", "October", "November", "December",
     };
 
-    private static string Normalise(string text)
+    public static string Normalise(string text)
     {
         text = text.Normalize(NormalizationForm.FormKC);
         // "November 18" and "11月18日", "Q1" and "第一季" are the same thing.
@@ -308,6 +308,26 @@ public static class DraftCheck
         ApologyInDraft.IsMatch(draft) && !ApologyInNotes.IsMatch(notes)
             ? new() { "回覆（C）出現你沒有寫的道歉或遺憾用語，可能被當成承認問題或責任，請確認是否要保留。" }
             : new();
+
+    private static HashSet<string> Dates(string text)
+    {
+        var t = NumberCheck.Normalise(text);
+        var found = new HashSet<string>();
+        foreach (Match m in Regex.Matches(t, @"(\d{1,2})月\s*(\d{1,2})"))
+            found.Add($"{m.Groups[1].Value}月{m.Groups[2].Value}日");
+        foreach (Match m in Regex.Matches(t, @"(?<!\d)(\d{1,2})\s+(\d{1,2})月"))
+            found.Add($"{m.Groups[2].Value}月{m.Groups[1].Value}日");
+        return found;
+    }
+
+    /// <summary>Dates in the draft that the user's notes do not contain (often a deadline from the letter).</summary>
+    public static List<string> AddedDates(string notes, string draft)
+    {
+        var added = Dates(draft).Except(Dates(notes)).OrderBy(d => d).ToList();
+        return added.Count == 0 ? new()
+            : new() { $"回覆（C）出現你沒寫的日期：{string.Join("、", added)}。只是引用來信的日期沒問題；"
+                + "如果看起來像答應在某天前回覆或交貨，請刪掉。" };
+    }
 
     /// <summary>Sections that should be Chinese but came back in Japanese.</summary>
     public static List<string> NotChinese(string where, string text) =>
@@ -453,7 +473,8 @@ public sealed class LetterAssistant(ILetterChat chat, Func<string, string>? toTr
             : "Turn the user's reply notes (in Chinese) into the reply. Include every point of the notes, "
               + "including every apology and thanks in them. Add no facts, promises, dates, amounts, causes or "
               + "conclusions that are not in the notes. If the letter asks something the notes do not answer, do "
-              + "not answer it and do not promise to; list it in E.";
+              + "not answer it, do not mention it in the reply, and do not promise to check, confirm or reply "
+              + "about it; list it in E.";
         var answer = await chat.AskAsync(Rules,
             $"Write a business reply letter in {target}. {content}\n" + who
             + "Who writes to whom: the letter in <letter> was sent TO us. You write OUR reply on behalf of its "
@@ -492,6 +513,24 @@ public sealed class LetterAssistant(ILetterChat chat, Func<string, string>? toTr
         bool chinese = target == Chinese;
         if (chinese) draft = Tidy(draft, letter + notes);
         var newPending = Tidy(LetterText.DropStrayNone(sections['E']), letter);
+        if (DraftCheck.NotChinese("E", newPending).Count > 0)
+        {
+            try
+            {
+                var again = await chat.AskAsync(Rules,
+                    $"Translate the following list into {Chinese}. Keep the bullets and every item. Output only "
+                    + "the translation.\n\n" + Tag("draft", newPending), ct);
+                if (!again.Truncated)
+                {
+                    newPending = LetterText.DropStrayNone(Tidy(StripTags(again.Text), newPending));
+                    warnings.Add("待確認事項（E）原本不是中文，已自動翻成中文。");
+                }
+            }
+            catch (Exception e) when (e is not (OperationCanceledException or FatalServiceException or QuotaExhaustedException))
+            {
+                // The warning below tells the user the list stayed in Japanese.
+            }
+        }
 
         string back;
         bool usable = !answer.Truncated;
@@ -505,7 +544,8 @@ public sealed class LetterAssistant(ILetterChat chat, Func<string, string>? toTr
                 var reply = await chat.AskAsync(Rules,
                     $"Translate the following draft into {Chinese} as literally and completely as natural Chinese "
                     + "allows, so the writer can check exactly what it says, including any promise or commitment. "
-                    + "Do not soften or improve it. Output only the translation.\n\n" + Tag("draft", draft), ct);
+                    + "Keep exactly who does what to whom (who sends, who receives, who asks, who promises); never change "
+                    + "the actor. Do not soften or improve it. Output only the translation.\n\n" + Tag("draft", draft), ct);
                 if (reply.Truncated) { warnings.Add("D：" + Cut); usable = false; }
                 back = Tidy(StripTags(reply.Text), draft);
             }
@@ -531,6 +571,7 @@ public sealed class LetterAssistant(ILetterChat chat, Func<string, string>? toTr
             usable = false;
         }
         warnings.AddRange(DraftCheck.AddedApology(notes, draft));
+        warnings.AddRange(DraftCheck.AddedDates(notes, draft));
         warnings.AddRange(DraftCheck.NotChinese("待確認事項（E）", newPending));
         warnings.AddRange(DraftCheck.AddedUrgency(notes, draft));
         warnings.AddRange(DraftCheck.AddedYears("回覆（C、D、E）", draft + "\n" + back + "\n" + newPending,

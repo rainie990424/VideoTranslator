@@ -8,7 +8,7 @@
     <AssemblyName>VideoTranslator</AssemblyName>
     <RootNamespace>VideoTranslator.App</RootNamespace>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <Version>0.4.2</Version>
+    <Version>0.4.3</Version>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="NAudio" Version="2.2.1" />
