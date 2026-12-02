@@ -18,7 +18,7 @@ internal sealed class LetterForm : Form
     private readonly TextBox _output = Box(true);
     private readonly TextBox _warnings = Box(true);
     private readonly ComboBox _language = new() { DropDownStyle = ComboBoxStyle.DropDown, Width = 150 };
-    private readonly TextBox _signature = new() { Width = 300 };
+    private readonly TextBox _signature = new() { Width = 300, BorderStyle = BorderStyle.FixedSingle };
     private readonly ComboBox _model = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 270 };
     private readonly Button _analyse = Layouts.Button("翻譯與分析");
     private readonly Button _write = Layouts.Button("產生回覆");
@@ -56,7 +56,6 @@ internal sealed class LetterForm : Form
         _model.SelectedIndex = Array.IndexOf(LetterModels.All, CloudStore.LetterModel);
         Theme.Style(_language);
         Theme.Style(_model);
-        Theme.Style(_signature);
         try { _signature.Text = CloudStore.Signature.Replace("\r", "").Replace("\n", " / "); } catch { }
         Theme.Style(_analyse, Theme.Accent, Color.White);
         Theme.Style(_write, Theme.Accent, Color.White);
