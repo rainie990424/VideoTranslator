@@ -1,0 +1,22 @@
+dialog fits: 雲端設定（Cloudflare 免費方案） 557x496
+dialog fits: 輸入雲端金鑰密碼 337x142
+usage window fits: 648x630
+screenshot saved: ui-usage.png 664x669
+screenshot saved: ui-settings.png 573x535
+letter assistant shows A to E
+letter window controls fit: 1024x728
+letter window controls fit: 900x560
+screenshot saved: ui-letter.png 1000x700
+character conversion keeps 台
+outdated reply cannot be copied
+window stays on screen when it expands
+screenshot saved: ui-main.png 980x620
+headers and choices fit at text scale 1.0
+headers and choices fit at text scale 1.5
+newest subtitle visible: first row (crashed in 0.1.0)
+newest subtitle visible: many rows
+newest subtitle visible: long wrapped rows
+view stays while reading older lines
+row limit works
+Stop button clears subtitles and resets the window
+RESULT: PASS

@@ -1,0 +1,1 @@
+Crash test: 2 engines running before the app was killed, 0 after.

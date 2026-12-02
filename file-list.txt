@@ -1,0 +1,17 @@
+116907054	dist/VideoTranslator/VideoTranslator.exe
+16671232	dist/VideoTranslator/engine/llama-server.exe
+3286528	dist/VideoTranslator/engine/whisper-server.exe
+9734	dist/VideoTranslator/licenses/Hy-MT3-LICENSE.txt
+1059	dist/VideoTranslator/licenses/NAudio-LICENSE.txt
+1063	dist/VideoTranslator/licenses/OpenAI-Whisper-LICENSE.txt
+672	dist/VideoTranslator/licenses/THIRD_PARTY_NOTICES.md
+1116	dist/VideoTranslator/licenses/dotnet-LICENSE.txt
+1099	dist/VideoTranslator/licenses/llama.cpp-LICENSE.txt
+10746	dist/VideoTranslator/licenses/model-report.md
+1075	dist/VideoTranslator/licenses/silero-vad-LICENSE.txt
+1099	dist/VideoTranslator/licenses/whisper.cpp-LICENSE.txt
+574041195	dist/VideoTranslator/models/ggml-large-v3-turbo-q5_0.bin
+885098	dist/VideoTranslator/models/ggml-silero-v5.1.2.bin
+190085487	dist/VideoTranslator/models/ggml-small-q5_1.bin
+1348432160	dist/VideoTranslator/models/translation.gguf
+3457	dist/VideoTranslator/使用說明.txt

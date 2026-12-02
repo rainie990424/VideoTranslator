@@ -1,0 +1,93 @@
+PASS silence gives no segment
+PASS a pause splits two sentences
+PASS a short click is ignored
+PASS pausing the player keeps the last sentence
+PASS long speech is cut
+PASS long speech loses no audio
+PASS cloud cuts long speech by 7 seconds
+PASS cloud long speech loses no audio
+PASS cloud joins short phrases across short pauses
+PASS cloud sends a short phrase after a long pause
+PASS cloud ends a long enough phrase at a short pause
+PASS wav round trip
+PASS sound tag removed
+PASS speech with brackets kept
+PASS decoder loop collapsed
+PASS normal repetition kept
+PASS whisper json
+PASS short audio uses the smaller window
+PASS long audio keeps enough window
+PASS pipeline keeps order and pairing
+PASS waiting short pieces are merged without loss
+PASS stop cancels work in progress
+PASS cloud speech result read
+PASS cloud speech goes only to Cloudflare
+PASS auto language sends no language
+PASS cloud translation read
+PASS usage corrected from reply
+PASS default and removed models use SEA-LION
+PASS quota used up stops without retry
+PASS safety cap blocks before sending
+PASS busy server is retried
+PASS bad token stops at once
+PASS paid-only model stops at once
+PASS payment required stops at once
+PASS network loss retries, then stops the session
+PASS Stop during a retry sends nothing more
+PASS used-up state survives restart
+PASS new UTC day resets
+PASS damaged usage record is not treated as zero
+PASS fatal error ends the pipeline once
+PASS usage: minutes and translation count survive restart
+PASS usage: each model recorded separately
+PASS usage: remaining amounts
+PASS usage: minutes estimate leaves out model comparison
+PASS usage: countdown to 00:00 UTC
+PASS usage: no estimate with little data
+PASS usage: safety cap shown as stopped, not as used up by Cloudflare
+PASS usage: Cloudflare used-up shows nothing left
+PASS usage: record from 0.2 is kept as unclassified
+PASS usage: next day starts from zero
+PASS long letter is split without losing a character
+PASS text without any break is still split safely
+PASS sections are read
+PASS missing or doubled markers are refused
+PASS same numbers in another format pass
+PASS changed model number is reported
+PASS changed amount is reported
+PASS analysis gives A, B and E
+PASS reply gives C, D and updated E
+PASS back translation never sees the notes or the letter
+PASS signature block and no placeholder example reach the prompt
+PASS party names missing from the letter are dropped
+PASS promise not in the notes blocks copying
+PASS analysis B and E are translated to Chinese
+PASS empty notes ask only for an acknowledgement
+PASS a number nobody gave is reported
+PASS month names and quarters are not false alarms
+PASS a wrong month is still reported
+PASS the word may is not a month
+PASS invented year is reported
+PASS added urgency is reported
+PASS stray none line is removed
+PASS special hyphens in model numbers become plain ones
+PASS reply request says who writes to whom
+PASS reversed addressee or signature blocks copying
+PASS a reversed Japanese reply is found, a correct one is not
+PASS apology the notes do not contain is reported
+PASS section E in Japanese is reported
+PASS dates the notes lack are reported, other spellings of the same date are not
+PASS Japanese list E is translated to Chinese automatically
+PASS reply asks not to mention unanswered points; back translation keeps the actor
+PASS reply without markers cannot be copied
+PASS cut off reply is reported
+PASS failed back translation keeps C but blocks copying
+PASS every piece of a long letter is translated
+PASS Japanese letters skip the character conversion
+PASS cloud letter reply read
+PASS letter use is recorded separately
+PASS letter request has system rules and a long enough reply
+PASS oversized letter is refused before sending
+PASS key opens with the password
+PASS wrong password is refused
+PASS token is not stored in clear text
