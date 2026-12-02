@@ -18,8 +18,9 @@ public static class LetterModels
     public static readonly CloudModel[] All =
     {
         CloudModels.Translation[0],
+        // Gemma 4 was removed: in the 2026-12-01 comparison it needed 3.5 to 5 minutes per
+        // letter and one reply came back empty.
         new("@cf/openai/gpt-oss-120b", "gpt-oss-120b", 31818, 68182),
-        new("@cf/google/gemma-4-26b-a4b-it", "Gemma 4 26B", 9091, 27273),
     };
 
     public static CloudModel Find(string? id) => All.FirstOrDefault(m => m.Id == id) ?? All[0];
@@ -89,6 +90,9 @@ public static class LetterText
     public static string Clean(string text)
     {
         text = Regex.Replace(text, "<think>.*?</think>", "", RegexOptions.Singleline).Trim();
+        // Models sometimes write model numbers with a non-breaking hyphen (A‑2417) or a no-break
+        // space, which no longer matches the customer's own text when searched or pasted.
+        text = Regex.Replace(text, "[\u2010\u2011\u2012]", "-").Replace('\u00A0', ' ').Replace('\u202F', ' ');
         if (text.StartsWith("```") && text.EndsWith("```") && text.Length > 6)
         {
             int first = text.IndexOf('\n');
@@ -139,6 +143,16 @@ public static class LetterText
         return wanted.All(w => found.TryGetValue(w, out var s) && s.Length > 0) ? found : null;
     }
 
+    /// <summary>Removes a "無" line that a model adds below a list that does have items.</summary>
+    public static string DropStrayNone(string list)
+    {
+        var lines = list.Split('\n');
+        bool IsNone(string line) =>
+            Regex.IsMatch(line, @"^[\s*・•\-]*無[。.]?\s*([（(].*[）)])?\s*$");
+        return lines.Any(l => l.Trim().Length > 0 && !IsNone(l))
+            ? string.Join("\n", lines.Where(l => !IsNone(l))).Trim() : list;
+    }
+
     public static bool HasKana(string text) => text.Any(c => c is >= 'ぁ' and <= 'ヺ');
 }
 
@@ -152,9 +166,28 @@ public static class NumberCheck
     // Letters and digits in one word: XR-200B, M8, 24V, PO#A-1043, ISO9001.
     private static readonly Regex Code = new(@"[A-Za-z0-9]+(?:[-_/.#][A-Za-z0-9]+)*");
 
+    private static readonly string[] Months =
+    {
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December",
+    };
+
     private static string Normalise(string text)
     {
         text = text.Normalize(NormalizationForm.FormKC);
+        // "November 18" and "11月18日", "Q1" and "第一季" are the same thing.
+        for (int month = 1; month <= 12; month++)
+        {
+            var name = Months[month - 1];
+            var either = $@"(?:{name}|{name[..3]}\.?)";
+            text = Regex.Replace(text, $@"\b{either}(?=\s+\d)", $"{month}月");
+            text = Regex.Replace(text, $@"(?<=\d(?:st|nd|rd|th)?\s+){either}\b", $"{month}月");
+        }
+        for (int quarter = 1; quarter <= 4; quarter++)
+        {
+            var chinese = "一二三四"[quarter - 1];
+            text = Regex.Replace(text, $@"第\s*(?:{quarter}|{chinese})\s*(?:季度?|四半期)", $" Q{quarter} ");
+        }
         // 1,200,000 and 1200000 are the same number.
         return Regex.Replace(text, @"(?<=\d),(?=\d{3}(?!\d))", "");
     }
@@ -203,6 +236,40 @@ public static class NumberCheck
         if (added.Count > 0)
             warnings.Add($"{resultName}多出的數字：{string.Join("、", added)}");
         return warnings;
+    }
+}
+
+/// <summary>
+/// Program checks for mistakes seen in the 2026-12-01 model comparison. They only look for
+/// certain words and years; they do not understand the letter.
+/// </summary>
+public static class DraftCheck
+{
+    private static readonly string[] Urgency =
+    {
+        "immediately", "promptly", "as soon as", "right away", "without delay", "shortly",
+        "直ちに", "速やかに", "早急", "至急", "すぐに", "早速", "立即", "立刻", "馬上", "儘速", "儘快", "盡快", "盡速",
+    };
+
+    private static readonly Regex UrgentNotes = new("立即|立刻|馬上|儘速|儘快|盡快|盡速|儘早|盡早|盡可能快|越快越好");
+
+    /// <summary>Words promising speed in a draft although the user's notes do not.</summary>
+    public static List<string> AddedUrgency(string notes, string draft)
+    {
+        if (UrgentNotes.IsMatch(notes)) return new();
+        var found = Urgency.Where(w => draft.Contains(w, StringComparison.OrdinalIgnoreCase)).ToList();
+        return found.Count == 0 ? new()
+            : new() { $"回覆（C）出現你沒有寫的時間承諾用語：{string.Join("、", found)}" };
+    }
+
+    private static readonly Regex Year = new(@"(?<![\dA-Za-z\-.])(?:19|20)\d\d(?=\s*年)");
+
+    /// <summary>Years written as "2023年" that the source never mentions.</summary>
+    public static List<string> AddedYears(string where, string result, string source)
+    {
+        var added = Year.Matches(result.Normalize(NormalizationForm.FormKC)).Select(m => m.Value)
+            .Where(y => !source.Normalize(NormalizationForm.FormKC).Contains(y)).Distinct().ToList();
+        return added.Count == 0 ? new() : new() { $"{where}出現來信和你的內容都沒有的年份：{string.Join("、", added)}" };
     }
 }
 
@@ -265,8 +332,9 @@ public sealed class LetterAssistant(ILetterChat chat, Func<string, string>? toTr
             if (string.IsNullOrWhiteSpace(parts[i])) continue;
             var reply = await chat.AskAsync(Rules,
                 $"Translate the following letter text into {Chinese}. Translate every sentence, including "
-                + "greetings, signatures, lists and footnotes. Keep the paragraph structure. Output only the "
-                + "translation, with no comments.\n\n" + Tag("letter", parts[i].Trim('\n')), ct);
+                + "greetings, signatures, lists and footnotes. Keep the paragraph structure. Keep company and "
+                + "person names exactly as written in the original: do not translate them, and do not add or "
+                + "remove parts such as 株式会社 or Ltd. Output only the translation, with no comments.\n\n" + Tag("letter", parts[i].Trim('\n')), ct);
             if (reply.Truncated) warnings.Add($"A 第 {i + 1} 段：{Cut}");
             if (translation.Length > 0) translation.Append("\n\n");
             translation.Append(Tidy(StripTags(reply.Text), parts[i]));
@@ -274,11 +342,18 @@ public sealed class LetterAssistant(ILetterChat chat, Func<string, string>? toTr
 
         status("分析客戶需求（B、E）…");
         var analysis = await chat.AskAsync(Rules,
-            $"Analyse the customer letter. Write in {Chinese}. Output exactly two sections, each starting "
-            + "with its marker on its own line:\n"
-            + "===B===\n客戶的問題、要求、疑慮、期限和真正目的，用條列。分清楚信裡明說的內容和你的推測，推測要標「推測」。\n"
-            + "===E===\n回覆前必須向公司內部或客戶確認的事項，用條列。包含信中缺少或不清楚的資訊，"
-            + "以及涉及交期、價格、賠償、責任、技術結論而需要有權責的人決定的事項。沒有時寫「無」。\n\n"
+            $"Analyse the customer letter. Write in {Chinese}, as bullet points. Do not repeat these "
+            + "instructions in the answer. Use only what the letter says: never add a year, date, number, name "
+            + "or fact that is not in it. Keep company and person names as written. Output exactly two "
+            + "sections, each starting with its marker on its own line:\n"
+            + "===B===\nThe customer's questions, requests, concerns and real aim. List every date and deadline "
+            + "in the letter, each with what it is for. Separate what the letter states from your own "
+            + "inferences, and label each inference 「推測」.\n"
+            + "===E===\nWhat must be confirmed inside our company or with the customer before replying, arising "
+            + "from this letter: for every request and deadline whether we can meet it, information the letter "
+            + "lacks or leaves unclear, and decisions on delivery, price, compensation, liability or technical "
+            + "conclusions that need an authorised person. No general office checks the letter gives no reason "
+            + "for. Write 「無」 only if there is nothing at all.\n\n"
             + Tag("letter", letter), ct);
         if (analysis.Truncated) warnings.Add("B、E：" + Cut);
         var sections = LetterText.Sections(analysis.Text, "BE");
@@ -288,8 +363,8 @@ public sealed class LetterAssistant(ILetterChat chat, Func<string, string>? toTr
         warnings.AddRange(NumberCheck.Warnings("來信", letter, "翻譯（A）", a));
         return new LetterAnalysis(a,
             Tidy(sections?['B'] ?? analysis.Text, letter),
-            sections == null ? "（未能分開，請看 B）" : Tidy(sections['E'], letter),
-            warnings);
+            sections == null ? "（未能分開，請看 B）" : Tidy(LetterText.DropStrayNone(sections['E']), letter),
+            warnings.Concat(DraftCheck.AddedYears("翻譯與分析（A、B、E）", a + "\n" + analysis.Text, letter)).ToList());
     }
 
     /// <summary>Sections C, D and an updated E. D is made from C alone, without the notes.</summary>
@@ -314,18 +389,33 @@ public sealed class LetterAssistant(ILetterChat chat, Func<string, string>? toTr
             ? "The user has not given any reply content. Write only a short note that acknowledges receiving the "
               + "letter. Do not say or imply that anything will be done, checked, delivered or accepted, and give "
               + "no dates."
-            : "Turn the user's reply notes (in Chinese) into the reply. Include every point of the notes. Add no "
-              + "facts, promises, dates, amounts, causes or conclusions that are not in the notes. If the letter "
-              + "asks something the notes do not answer, do not answer it and do not promise to; list it in E.";
+            : "Turn the user's reply notes (in Chinese) into the reply. Include every point of the notes, "
+              + "including every apology and thanks in them. Add no facts, promises, dates, amounts, causes or "
+              + "conclusions that are not in the notes. If the letter asks something the notes do not answer, do "
+              + "not answer it and do not promise to; list it in E.";
         var answer = await chat.AskAsync(Rules,
             $"Write a business reply letter in {target}. {content}\n"
+            + "Who writes to whom: the letter in <letter> was sent TO us. You write OUR reply on behalf of its "
+            + "recipient. Address the reply to the person and company who sent that letter. Sign it as the "
+            + "recipient: the recipient company's name if the letter gives it, and a placeholder such as "
+            + "[Your name]. Never sign with the sender's name or company, and never address the reply to our "
+            + "own company. Never invent names, titles or company names, and do not assume anyone's gender.\n"
+            + "Output only the salutation, body, closing and signature: no address block, date line or subject "
+            + "line.\n"
+            + "Do not add words about speed or timing that the notes lack (immediately, promptly, as soon as "
+            + "possible, 直ちに, 速やかに, 早急に), and no extra promise to follow up or keep them updated. If "
+            + "the notes say something will be answered later, say only that we will reply about it "
+            + "separately. Do not imply that replacements, compensation or a request are accepted (ask or say "
+            + "whether replacements can be sent, not when they will be). Put a date taken from the letter "
+            + "where it cannot be read as the date by which we promise to answer.\n"
             + "English must follow international business letter conventions. Japanese must use correct business "
-            + "keigo (尊敬語, 謙譲語, 丁寧語) with a natural business letter structure. Never invent names, titles "
-            + "or company names; if the sender's name is unknown use a placeholder in square brackets.\n"
-            + "Output exactly two sections, each starting with its marker on its own line:\n"
-            + "===C===\nthe reply letter only, ready to send, with no notes or explanations\n"
-            + $"===E===\n（用{Chinese}條列）更新後仍需確認的事項：包含下面 <pending> 中回覆內容沒有解決的項目、"
-            + "來信有問但回覆內容沒回答的事項，以及回覆內容中不清楚或矛盾的地方。沒有時寫「無」。\n\n"
+            + "keigo (尊敬語, 謙譲語, 丁寧語) with a natural business letter structure.\n"
+            + "Output exactly two sections, each starting with its marker on its own line, and do not repeat "
+            + "these instructions:\n"
+            + "===C===\nthe reply letter only, with no notes or explanations\n"
+            + $"===E===\nIn {Chinese}, as bullet points, what still needs to be confirmed: items in <pending> "
+            + "that the notes do not settle, questions and deadlines of the letter that the notes do not answer, "
+            + "and anything unclear or contradictory in the notes. Write 「無」 only if there is nothing at all.\n\n"
             + Tag("letter", letter) + "\n\n" + Tag("notes", notes) + "\n\n" + Tag("pending", pending), ct);
         if (answer.Truncated) warnings.Add("C、E：" + Cut);
         var sections = LetterText.Sections(answer.Text, "CE");
@@ -337,7 +427,7 @@ public sealed class LetterAssistant(ILetterChat chat, Func<string, string>? toTr
         var draft = StripTags(sections['C']);
         bool chinese = target == Chinese;
         if (chinese) draft = Tidy(draft, letter + notes);
-        var newPending = Tidy(sections['E'], letter);
+        var newPending = Tidy(LetterText.DropStrayNone(sections['E']), letter);
 
         string back;
         bool usable = !answer.Truncated;
@@ -370,6 +460,10 @@ public sealed class LetterAssistant(ILetterChat chat, Func<string, string>? toTr
             warnings.Add("回覆（C）多出的數字：" + string.Join("、", added));
         if (!chinese && back != "（未產生）")
             warnings.AddRange(NumberCheck.Warnings("回覆（C）", draft, "反向翻譯（D）", back));
+        warnings.AddRange(DraftCheck.AddedUrgency(notes, draft));
+        warnings.AddRange(DraftCheck.AddedYears("回覆（C、D、E）", draft + "\n" + back + "\n" + newPending,
+            letter + "\n" + notes));
+        warnings.Add("固定提醒（程式查不出來）：對照 D 確認收件人和署名沒有寫反、你的內容沒有漏掉、沒有多出承諾。");
         return new LetterReply(draft, back, newPending, warnings, usable);
     }
 

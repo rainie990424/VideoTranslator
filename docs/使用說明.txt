@@ -1,4 +1,4 @@
-VideoTranslator（測試版 0.4.0）
+VideoTranslator（測試版 0.4.1）
 
 【怎麼使用】
 1. 雙擊 VideoTranslator.exe。

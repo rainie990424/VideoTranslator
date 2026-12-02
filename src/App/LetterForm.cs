@@ -283,8 +283,8 @@ internal sealed class LetterForm : Form
     {
         if (_cts != null) return;
         if (MessageBox.Show(this,
-                "會用 2 封程式內建的虛構信件測試 3 個模型（約 24 次請求）。\n"
-                + "粗估用掉 1500～2500 Neurons（尚未實測），可能需要幾分鐘。\n"
+                "會用 2 封程式內建的虛構信件測試 2 個模型（約 16 次請求）。\n"
+                + "上次這兩個模型成功的請求共約 900 Neurons，花了約 2 分鐘；這次可能不同。\n"
                 + "不會送出你貼上的信件。要開始嗎？", "比較模型", MessageBoxButtons.OKCancel) != DialogResult.OK) return;
         var chats = new Dictionary<string, ILetterChat>();
         try

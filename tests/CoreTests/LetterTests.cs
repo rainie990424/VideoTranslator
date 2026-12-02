@@ -55,7 +55,8 @@ static class LetterTests
             && analysis.Pending == "- 價格" && analysis.Warnings.Count == 0);
         var reply = await assistant.ReplyAsync(Letter, Notes.Replace("SECRET-NOTE", ""), "英文", analysis.Pending, _ => { }, default);
         check("reply gives C, D and updated E", reply.DraftUsable && reply.Draft.StartsWith("We received")
-            && reply.BackTranslation.StartsWith("我們收到") && reply.Pending == "- 價格尚未確認" && reply.Warnings.Count == 0);
+            && reply.BackTranslation.StartsWith("我們收到") && reply.Pending == "- 價格尚未確認" && reply.Warnings.Count == 1
+            && reply.Warnings[0].StartsWith("固定提醒"));
 
         chat = new FakeChat((u, _) => Good(u));
         await new LetterAssistant(chat).ReplyAsync(Letter, Notes, "日文", "- 價格", _ => { }, default);
@@ -73,6 +74,30 @@ static class LetterTests
             .ReplyAsync(Letter, "收到 100 台 XR-200B 的詢價", "英文", "", _ => { }, default);
         check("a number nobody gave is reported",
             invented.Warnings.Any(w => w.Contains("回覆（C）多出的數字") && w.Contains("15")));
+
+        // Mistakes seen with real models on 2026-12-01.
+        check("month names and quarters are not false alarms", NumberCheck.Warnings("來信",
+            "Received on November 18, use from 10 December, quote for Q1 2027.", "翻譯",
+            "11月18日收到，12月10日起使用，請報 2027 年第一季。").Count == 0
+            && NumberCheck.Missing("Q1 2027", "2027年第1四半期").Count == 0);
+        check("a wrong month is still reported",
+            NumberCheck.Missing("November 18", "10月18日").Contains("11"));
+        check("the word may is not a month", NumberCheck.Numbers("It may 3 times").SequenceEqual(new[] { "3" }));
+        check("invented year is reported", DraftCheck.AddedYears("B", "2023年11月20日交付，2024年1月15日",
+            "11月20日に納品、1月15日").Count == 1
+            && DraftCheck.AddedYears("B", "2027年第一季", "Q1 2027").Count == 0);
+        check("added urgency is reported", DraftCheck.AddedUrgency("收到樣品後開始分析", "直ちに分析を開始します").Count == 1
+            && DraftCheck.AddedUrgency("收到樣品後立即開始分析", "直ちに分析を開始します").Count == 0
+            && DraftCheck.AddedUrgency("收到樣品後開始分析", "サンプルを受領次第、分析を開始します").Count == 0);
+        check("stray none line is removed", LetterText.DropStrayNone("* 交期\n* 無。") == "* 交期"
+            && LetterText.DropStrayNone("- 費用\n- 無。（若以上皆已具備）") == "- 費用"
+            && LetterText.DropStrayNone("無") == "無" && LetterText.DropStrayNone("- 無法確認交期") == "- 無法確認交期");
+        check("special hyphens in model numbers become plain ones",
+            LetterText.Clean("lot A\u20112417 and PX\u2010450C, 22.6\u00A0V") == "lot A-2417 and PX-450C, 22.6 V");
+        chat = new FakeChat((u, _) => Good(u));
+        await new LetterAssistant(chat).ReplyAsync(Letter, Notes, "英文", "", _ => { }, default);
+        check("reply request says who writes to whom", chat.Asked[0].Contains("was sent TO us")
+            && chat.Asked[0].Contains("Never sign with the sender's name"));
 
         var messy = await new LetterAssistant(new FakeChat((_, _) => new("Sure! Here is a reply.", false)))
             .ReplyAsync(Letter, Notes, "英文", "", _ => { }, default);
