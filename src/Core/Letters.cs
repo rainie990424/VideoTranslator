@@ -262,6 +262,58 @@ public static class DraftCheck
             : new() { $"回覆（C）出現你沒有寫的時間承諾用語：{string.Join("、", found)}" };
     }
 
+    private static readonly string[] CompanyForms =
+    {
+        "株式会社", "(株)", "有限会社", "ltd.", "ltd", "inc.", "inc", "co.,", "co.", "corporation", "corp.", "corp",
+        "gmbh", "llc",
+    };
+
+    private static string Core(string text)
+    {
+        text = text.Normalize(NormalizationForm.FormKC).ToLowerInvariant();
+        foreach (var form in CompanyForms) text = text.Replace(form, "");
+        return new string(text.Where(char.IsLetterOrDigit).ToArray());
+    }
+
+    private static bool Mentions(string haystack, string name)
+    {
+        var core = Core(name);
+        int min = core.Any(c => c > '⺀') ? 2 : 4;
+        return core.Length >= min && haystack.Contains(core);
+    }
+
+    /// <summary>
+    /// A reply goes to the sender of the letter and is signed for its recipient. Looks at the
+    /// first two lines and the signature lines only, so a name in the body is not a problem.
+    /// </summary>
+    public static List<string> Direction(Parties parties, string draft)
+    {
+        var lines = draft.Replace("\r\n", "\n").Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
+        var head = Core(string.Join(" ", lines.Take(2)));
+        var tail = Core(string.Join(" ", lines.Skip(2).TakeLast(3)));
+        var problems = new List<string>();
+        if (Mentions(head, parties.RecipientCompany))
+            problems.Add($"開頭稱呼出現我方公司（{parties.RecipientCompany}）");
+        foreach (var other in new[] { parties.SenderName, parties.SenderCompany })
+            if (Mentions(tail, other)) problems.Add($"署名處出現對方（{other}）");
+        return problems.Distinct().ToList();
+    }
+
+    private static readonly Regex ApologyInDraft = new(
+        "apolog|sorry|regret|inconvenience|申し訳|お詫び|陳謝|ご不便|ご迷惑", RegexOptions.IgnoreCase);
+    private static readonly Regex ApologyInNotes = new("抱歉|歉意|道歉|對不起|不好意思|致歉|歉疚|遺憾|不便|麻煩");
+
+    /// <summary>An apology can be read as accepting fault, so it must come from the user.</summary>
+    public static List<string> AddedApology(string notes, string draft) =>
+        ApologyInDraft.IsMatch(draft) && !ApologyInNotes.IsMatch(notes)
+            ? new() { "回覆（C）出現你沒有寫的道歉或遺憾用語，可能被當成承認問題或責任，請確認是否要保留。" }
+            : new();
+
+    /// <summary>Sections that should be Chinese but came back in Japanese.</summary>
+    public static List<string> NotChinese(string where, string text) =>
+        text.Count(c => c is >= 'ぁ' and <= 'ヺ') >= 8
+            ? new() { $"{where}看起來不是中文（出現日文），請對照 D 或再產生一次。" } : new();
+
     private static readonly Regex Year = new(@"(?<![\dA-Za-z\-.])(?:19|20)\d\d(?=\s*年)");
 
     /// <summary>Years written as "2023年" that the source never mentions.</summary>
@@ -272,6 +324,9 @@ public static class DraftCheck
         return added.Count == 0 ? new() : new() { $"{where}出現來信和你的內容都沒有的年份：{string.Join("、", added)}" };
     }
 }
+
+/// <summary>Who wrote the letter (the sender) and who it is addressed to (us). Empty when unknown.</summary>
+public sealed record Parties(string SenderName, string SenderCompany, string RecipientName, string RecipientCompany);
 
 public sealed record LetterAnalysis(string Translation, string Analysis, string Pending, List<string> Warnings);
 
@@ -364,7 +419,8 @@ public sealed class LetterAssistant(ILetterChat chat, Func<string, string>? toTr
         return new LetterAnalysis(a,
             Tidy(sections?['B'] ?? analysis.Text, letter),
             sections == null ? "（未能分開，請看 B）" : Tidy(LetterText.DropStrayNone(sections['E']), letter),
-            warnings.Concat(DraftCheck.AddedYears("翻譯與分析（A、B、E）", a + "\n" + analysis.Text, letter)).ToList());
+            warnings.Concat(DraftCheck.AddedYears("翻譯與分析（A、B、E）", a + "\n" + analysis.Text, letter))
+                .Concat(DraftCheck.NotChinese("分析（B、E）", analysis.Text)).ToList());
     }
 
     /// <summary>Sections C, D and an updated E. D is made from C alone, without the notes.</summary>
@@ -384,6 +440,11 @@ public sealed class LetterAssistant(ILetterChat chat, Func<string, string>? toTr
             var other => $"the language named \"{other}\"",
         };
 
+        status("確認寄件人與收件人…");
+        var parties = await FindPartiesAsync(letter, ct);
+        if (parties == null) warnings.Add("程式沒能判斷誰寄給誰，無法自動檢查收件人和署名，請特別核對。");
+        var who = parties == null ? "" : PartiesText(parties);
+
         status("撰寫回覆（C）…");
         var content = notes.Length == 0
             ? "The user has not given any reply content. Write only a short note that acknowledges receiving the "
@@ -394,7 +455,7 @@ public sealed class LetterAssistant(ILetterChat chat, Func<string, string>? toTr
               + "conclusions that are not in the notes. If the letter asks something the notes do not answer, do "
               + "not answer it and do not promise to; list it in E.";
         var answer = await chat.AskAsync(Rules,
-            $"Write a business reply letter in {target}. {content}\n"
+            $"Write a business reply letter in {target}. {content}\n" + who
             + "Who writes to whom: the letter in <letter> was sent TO us. You write OUR reply on behalf of its "
             + "recipient. Address the reply to the person and company who sent that letter. Sign it as the "
             + "recipient: the recipient company's name if the letter gives it, and a placeholder such as "
@@ -408,12 +469,15 @@ public sealed class LetterAssistant(ILetterChat chat, Func<string, string>? toTr
             + "separately. Do not imply that replacements, compensation or a request are accepted (ask or say "
             + "whether replacements can be sent, not when they will be). Put a date taken from the letter "
             + "where it cannot be read as the date by which we promise to answer.\n"
+            + "Do not apologise, express regret or mention inconvenience unless the notes do. Do not state or "
+            + "imply that any fault, defect or nonconformity exists or is ours, beyond the words the notes use. "
+            + "Always end with a closing phrase and the signature placeholder.\n"
             + "English must follow international business letter conventions. Japanese must use correct business "
             + "keigo (尊敬語, 謙譲語, 丁寧語) with a natural business letter structure.\n"
             + "Output exactly two sections, each starting with its marker on its own line, and do not repeat "
             + "these instructions:\n"
             + "===C===\nthe reply letter only, with no notes or explanations\n"
-            + $"===E===\nIn {Chinese}, as bullet points, what still needs to be confirmed: items in <pending> "
+            + $"===E===\nIn {Chinese} (never in the language of the letter), as bullet points, what still needs to be confirmed: items in <pending> "
             + "that the notes do not settle, questions and deadlines of the letter that the notes do not answer, "
             + "and anything unclear or contradictory in the notes. Write 「無」 only if there is nothing at all.\n\n"
             + Tag("letter", letter) + "\n\n" + Tag("notes", notes) + "\n\n" + Tag("pending", pending), ct);
@@ -460,11 +524,66 @@ public sealed class LetterAssistant(ILetterChat chat, Func<string, string>? toTr
             warnings.Add("回覆（C）多出的數字：" + string.Join("、", added));
         if (!chinese && back != "（未產生）")
             warnings.AddRange(NumberCheck.Warnings("回覆（C）", draft, "反向翻譯（D）", back));
+        if (parties != null && DraftCheck.Direction(parties, draft) is { Count: > 0 } wrong)
+        {
+            warnings.Add("回覆（C）的收件人或署名疑似寫反，已禁止複製：" + string.Join("；", wrong)
+                + "。請再按「產生回覆」重新產生。");
+            usable = false;
+        }
+        warnings.AddRange(DraftCheck.AddedApology(notes, draft));
+        warnings.AddRange(DraftCheck.NotChinese("待確認事項（E）", newPending));
         warnings.AddRange(DraftCheck.AddedUrgency(notes, draft));
         warnings.AddRange(DraftCheck.AddedYears("回覆（C、D、E）", draft + "\n" + back + "\n" + newPending,
             letter + "\n" + notes));
         warnings.Add("固定提醒（程式查不出來）：對照 D 確認收件人和署名沒有寫反、你的內容沒有漏掉、沒有多出承諾。");
         return new LetterReply(draft, back, newPending, warnings, usable);
+    }
+
+    private async Task<Parties?> FindPartiesAsync(string letter, CancellationToken ct)
+    {
+        try
+        {
+            var reply = await chat.AskAsync(Rules,
+                "Read the letter and identify who wrote it and who it is addressed to. The sender is the person "
+                + "who wrote and signed it (the closing, or a line such as \"I am X of Y\"). The recipient is "
+                + "whoever it is addressed to (often a company and title in the first lines). Copy names exactly "
+                + "as written, in their original script. Output exactly four lines and nothing else, each "
+                + "starting with one of these labels followed by a colon and the value (UNKNOWN if the letter "
+                + "does not say): SENDER_NAME, SENDER_COMPANY, RECIPIENT_NAME, RECIPIENT_COMPANY.\n\n"
+                + Tag("letter", letter), ct);
+            string Field(string key)
+            {
+                var m = Regex.Match(reply.Text, $@"^[ \t*\-]*{key}[ \t]*[:：][ \t]*(.*?)[ \t*]*\r?$", RegexOptions.Multiline);
+                var v = m.Success ? m.Groups[1].Value.Trim().Trim('"', '「', '」') : "";
+                return v.Equals("UNKNOWN", StringComparison.OrdinalIgnoreCase) || v == "不明" ? "" : v;
+            }
+            var parties = new Parties(Field("SENDER_NAME"), Field("SENDER_COMPANY"),
+                Field("RECIPIENT_NAME"), Field("RECIPIENT_COMPANY"));
+            return parties == new Parties("", "", "", "") ? null : parties;
+        }
+        // Stopping errors still stop; any other problem only means the check is skipped.
+        catch (Exception e) when (e is not (OperationCanceledException or FatalServiceException or QuotaExhaustedException))
+        {
+            return null;
+        }
+    }
+
+    private static string PartiesText(Parties p)
+    {
+        static string Who(string name, string company) =>
+            string.Join(" of ", new[] { name, company }.Where(s => s.Length > 0));
+        var sender = Who(p.SenderName, p.SenderCompany);
+        var recipient = Who(p.RecipientName, p.RecipientCompany);
+        var text = new List<string>();
+        if (sender.Length > 0)
+            text.Add($"The letter was written by {sender}. Your reply is addressed to them and signed by nobody "
+                + $"from there: never sign with the name or company of {sender}.");
+        if (recipient.Length > 0)
+            text.Add($"The letter was addressed to {recipient}, which is us. Your reply is written on behalf of "
+                + $"them and signed for them with the placeholder [Your name]; never address the reply to {recipient}.");
+        text.Add("The salutation names only the person it goes to (for example \"Dear Alex Morgan,\" or "
+            + "\"[company] [name]様\"), with no job title or company inside an English greeting.");
+        return string.Join(" ", text) + "\n";
     }
 
     private static string StripTags(string text) =>

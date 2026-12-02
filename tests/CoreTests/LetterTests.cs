@@ -16,7 +16,8 @@ static class LetterTests
     }
 
     static ChatReply Good(string user) => new(
-        user.StartsWith("Translate the following letter") ? "請提供 XR-200B 100 台的報價。"
+        user.StartsWith("Read the letter") ? "SENDER_NAME: Taro Test\nSENDER_COMPANY: Alpha Trading Co.\nRECIPIENT_NAME: UNKNOWN\nRECIPIENT_COMPANY: Zeta Works Ltd.\n"
+        : user.StartsWith("Translate the following letter") ? "請提供 XR-200B 100 台的報價。"
         : user.StartsWith("Analyse") ? "===B===\n- 詢價\n===E===\n- 價格"
         : user.StartsWith("Write a business") ? "===C===\nWe received your request for 100 units of XR-200B.\n===E===\n- 價格尚未確認"
         : "我們收到您對 100 台 XR-200B 的需求。", false);
@@ -60,14 +61,14 @@ static class LetterTests
 
         chat = new FakeChat((u, _) => Good(u));
         await new LetterAssistant(chat).ReplyAsync(Letter, Notes, "日文", "- 價格", _ => { }, default);
-        check("back translation never sees the notes or the letter", chat.Asked.Count == 2
-            && chat.Asked[0].Contains("SECRET-NOTE") && chat.Asked[0].Contains("in Japanese")
-            && !chat.Asked[1].Contains("SECRET-NOTE") && !chat.Asked[1].Contains("<letter>"));
+        check("back translation never sees the notes or the letter", chat.Asked.Count == 3
+            && chat.Asked[1].Contains("SECRET-NOTE") && chat.Asked[1].Contains("in Japanese")
+            && !chat.Asked[2].Contains("SECRET-NOTE") && !chat.Asked[2].Contains("<letter>"));
 
         chat = new FakeChat((u, _) => Good(u));
         await new LetterAssistant(chat).ReplyAsync(Letter, "  ", LetterAssistant.SameLanguage, "", _ => { }, default);
         check("empty notes ask only for an acknowledgement",
-            chat.Asked[0].Contains("Write only a short note that acknowledges"));
+            chat.Asked[1].Contains("Write only a short note that acknowledges"));
 
         var invented = await new LetterAssistant(new FakeChat((u, _) => u.StartsWith("Write a business")
             ? new("===C===\nWe will ship 100 units of XR-200B on day 15.\n===E===\n無", false) : Good(u)))
@@ -96,8 +97,25 @@ static class LetterTests
             LetterText.Clean("lot A\u20112417 and PX\u2010450C, 22.6\u00A0V") == "lot A-2417 and PX-450C, 22.6 V");
         chat = new FakeChat((u, _) => Good(u));
         await new LetterAssistant(chat).ReplyAsync(Letter, Notes, "英文", "", _ => { }, default);
-        check("reply request says who writes to whom", chat.Asked[0].Contains("was sent TO us")
-            && chat.Asked[0].Contains("Never sign with the sender's name"));
+        check("reply request says who writes to whom", chat.Asked[1].Contains("was sent TO us")
+            && chat.Asked[1].Contains("written by Taro Test of Alpha Trading Co.")
+            && chat.Asked[1].Contains("never address the reply to Zeta Works Ltd."));
+
+        var reversed = await new LetterAssistant(new FakeChat((u, _) => u.StartsWith("Write a business")
+            ? new("===C===\nDear Zeta Works Ltd.,\n\nWe received it.\n\nBest regards,\nTaro Test\n===E===\n- 價格", false) : Good(u)))
+            .ReplyAsync(Letter, "已收到", "英文", "", _ => { }, default);
+        check("reversed addressee or signature blocks copying",
+            !reversed.DraftUsable && reversed.Warnings.Any(w => w.Contains("寫反")));
+        var jp = new Parties("山田", "架空商事", "", "株式会社サンプル電機");
+        check("a reversed Japanese reply is found, a correct one is not",
+            DraftCheck.Direction(jp, "サンプル電機 ご担当者様\n\n本文\n\n架空商事\n山田").Count > 0
+            && DraftCheck.Direction(jp, "架空商事 山田様\n\n本文\n\n株式会社サンプル電機\n[Your name]").Count == 0);
+        check("apology the notes do not contain is reported",
+            DraftCheck.AddedApology("已收到通知", "We sincerely apologize for the inconvenience").Count == 1
+            && DraftCheck.AddedApology("造成不便很抱歉", "申し訳ございません").Count == 0);
+        check("section E in Japanese is reported",
+            DraftCheck.NotChinese("E", "・12月12日までに原因分析および再発防止策の報告を完了できるかの確認").Count == 1
+            && DraftCheck.NotChinese("E", "- 確認 CN-08F 的原因").Count == 0);
 
         var messy = await new LetterAssistant(new FakeChat((_, _) => new("Sure! Here is a reply.", false)))
             .ReplyAsync(Letter, Notes, "英文", "", _ => { }, default);
@@ -107,7 +125,7 @@ static class LetterTests
             .AnalyzeAsync(Letter, _ => { }, default);
         check("cut off reply is reported", cut.Warnings.Any(w => w.Contains("截斷")));
 
-        var noBack = await new LetterAssistant(new FakeChat((u, n) => n == 2
+        var noBack = await new LetterAssistant(new FakeChat((u, n) => n == 3
             ? throw new HttpRequestException("offline") : Good(u)))
             .ReplyAsync(Letter, Notes, "英文", "", _ => { }, default);
         check("failed back translation keeps C but blocks copying",
