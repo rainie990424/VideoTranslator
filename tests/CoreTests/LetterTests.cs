@@ -22,7 +22,7 @@ static class LetterTests
         : user.StartsWith("Write a business") ? "===C===\nWe received your request for 100 units of XR-200B.\n===E===\n- 價格尚未確認"
         : "我們收到您對 100 台 XR-200B 的需求。", false);
 
-    const string Letter = "Please quote 100 units of XR-200B.";
+    const string Letter = "To: Zeta Works Ltd.\nPlease quote 100 units of XR-200B.\nTaro Test, Alpha Trading Co.";
     const string Notes = "已收到 XR-200B 100 台的詢價。SECRET-NOTE";
 
     public static async Task RunAsync(Action<string, bool> check,
@@ -78,7 +78,7 @@ static class LetterTests
         var blocked = await new LetterAssistant(chat).ReplyAsync(Letter, Notes, "英文", "", _ => { }, default);
         check("promise not in the notes blocks copying", !blocked.DraftUsable && blocked.Warnings.Any(w => w.Contains("鐵心")));
 
-        chat = new FakeChat((u, _) => u.StartsWith("Analyse") ? new ChatReply("===B===\n- お客様は見積を希望\n===E===\n- 価格", false)
+        chat = new FakeChat((u, _) => u.StartsWith("Analyse") ? new ChatReply("===B===\n- お客様は見積を希望\n===E===\n- 価格を確認", false)
             : u.StartsWith("Translate the following text") ? new ChatReply("- 客戶希望報價", false) : Good(u));
         var ja = await new LetterAssistant(chat).AnalyzeAsync(Letter, _ => { }, default);
         check("analysis B and E are translated to Chinese", ja.Analysis == "- 客戶希望報價" && ja.Pending == "- 客戶希望報價");
