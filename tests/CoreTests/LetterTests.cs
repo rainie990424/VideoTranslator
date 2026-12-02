@@ -78,7 +78,7 @@ static class LetterTests
         var blocked = await new LetterAssistant(chat).ReplyAsync(Letter, Notes, "英文", "", _ => { }, default);
         check("promise not in the notes blocks copying", !blocked.DraftUsable && blocked.Warnings.Any(w => w.Contains("鐵心")));
 
-        chat = new FakeChat((u, _) => u.StartsWith("Analyse") ? new ChatReply("===B===\n- お客様は見積を希望\n===E===\n- 価格を確認", false)
+        chat = new FakeChat((u, _) => u.StartsWith("Analyse") ? new ChatReply("===B===\n- お客様は見積もりをご希望です\n===E===\n- 価格をご確認ください", false)
             : u.StartsWith("Translate the following text") ? new ChatReply("- 客戶希望報價", false) : Good(u));
         var ja = await new LetterAssistant(chat).AnalyzeAsync(Letter, _ => { }, default);
         check("analysis B and E are translated to Chinese", ja.Analysis == "- 客戶希望報價" && ja.Pending == "- 客戶希望報價");
