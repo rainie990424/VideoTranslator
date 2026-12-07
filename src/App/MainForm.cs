@@ -25,6 +25,8 @@ internal sealed class MainForm : Form
     private UsageForm? _usageForm;
     private readonly Button _letterButton = new() { Text = "信件助理", AutoSize = true, Padding = new Padding(8, 4, 8, 4) };
     private LetterForm? _letterForm;
+    private TranslatorForm? _translatorForm;
+    private readonly Button _translatorButton = new() { Text = "翻譯機", AutoSize = true, Padding = new Padding(8, 4, 8, 4) };
     private readonly DataGridView _grid = new();
     // Thai drawn through the Chinese font's fallback comes out tiny, so it gets its own font.
     private readonly Font _thaiFont = new("Leelawadee UI", 15f);
@@ -65,6 +67,7 @@ internal sealed class MainForm : Form
         Theme.Style(_cloudSettings);
         Theme.Style(_usageButton);
         Theme.Style(_letterButton);
+        Theme.Style(_translatorButton);
         Theme.Style(_language);
         Theme.Style(_mode);
         _language.Items.AddRange(Languages.Select(l => (object)l.Name).ToArray());
@@ -85,11 +88,12 @@ internal sealed class MainForm : Form
             _start, _stop,
             new Label { Text = "影片語言", AutoSize = true, Margin = new Padding(14, 10, 2, 0) }, _language,
             new Label { Text = "模式", AutoSize = true, Margin = new Padding(14, 10, 2, 0) }, _mode,
-            _cloudSettings, _usageButton, _letterButton, _onTop,
+            _cloudSettings, _usageButton, _letterButton, _translatorButton, _onTop,
         });
         _onTop.Margin = new Padding(10, 9, 2, 0);
         _usageButton.Click += (_, _) => OpenUsage();
         _letterButton.Click += (_, _) => OpenLetters();
+        _translatorButton.Click += (_, _) => OpenTranslator();
         _cloudSettings.Click += (_, _) => OpenCloudSettings();
 
         _grid.Dock = DockStyle.Fill;
@@ -394,6 +398,18 @@ internal sealed class MainForm : Form
         }
         _letterForm = new LetterForm(_usage, NewLetterChat);
         _letterForm.Show(this);
+    }
+
+    private void OpenTranslator()
+    {
+        if (_translatorForm is { IsDisposed: false })
+        {
+            _translatorForm.WindowState = FormWindowState.Normal;
+            _translatorForm.Activate();
+            return;
+        }
+        _translatorForm = new TranslatorForm(_usage, NewLetterChat);
+        _translatorForm.Show(this);
     }
 
     private ILetterChat? NewLetterChat(CloudModel model, bool comparison)

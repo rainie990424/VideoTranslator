@@ -65,6 +65,12 @@ static class LetterTests
             && chat.Asked[1].Contains("SECRET-NOTE") && chat.Asked[1].Contains("in Japanese")
             && !chat.Asked[2].Contains("SECRET-NOTE") && !chat.Asked[2].Contains("<letter>"));
 
+        chat = new FakeChat((u, _) => u.StartsWith("Translate the following text") ? new ChatReply("We need 100 units of XR-200B.", false) : Good(u));
+        var tr = await new LetterAssistant(chat).TranslateAsync("我們需要 100 台 XR-200B。", "英文", true, _ => { }, default);
+        check("general translator returns text, asks for business style and finds no number problem",
+            tr.Text == "We need 100 units of XR-200B." && chat.Asked.Count == 1 && chat.Asked[0].Contains("into English")
+            && chat.Asked[0].Contains("formal") && tr.Warnings.Count == 0);
+
         chat = new FakeChat((u, _) => Good(u));
         await new LetterAssistant(chat).ReplyAsync(Letter, Notes, "英文", "", _ => { }, default, "Ann Lee\nZeta Works Ltd.");
         check("signature block and no placeholder example reach the prompt", chat.Asked[1].Contains("Ann Lee")

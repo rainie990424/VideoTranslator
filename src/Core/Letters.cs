@@ -348,6 +348,7 @@ public static class DraftCheck
 /// <summary>Who wrote the letter (the sender) and who it is addressed to (us). Empty when unknown.</summary>
 public sealed record Parties(string SenderName, string SenderCompany, string RecipientName, string RecipientCompany);
 
+public sealed record TranslationResult(string Text, List<string> Warnings);
 public sealed record LetterAnalysis(string Translation, string Analysis, string Pending, List<string> Warnings);
 
 public sealed record LetterReply(
@@ -443,6 +444,46 @@ public sealed class LetterAssistant(ILetterChat chat, Func<string, string>? toTr
         return new LetterAnalysis(a, bText, eText,
             warnings.Concat(DraftCheck.AddedYears("翻譯與分析（A、B、E）", a + "\n" + bText + "\n" + eText, letter))
                 .Concat(DraftCheck.NotChinese("分析（B）", bText)).Concat(DraftCheck.NotChinese("分析（E）", eText)).ToList());
+    }
+
+    /// <summary>General translator: any text into the chosen language, daily or business style.</summary>
+    public async Task<TranslationResult> TranslateAsync(string text, string language, bool business,
+        Action<string> status, CancellationToken ct)
+    {
+        RequireLetter(text);
+        var target = language.Trim() switch
+        {
+            "" or "繁體中文" => Chinese,
+            "英文" => "English",
+            "日文" => "Japanese",
+            "韓文" => "Korean",
+            "泰文" => "Thai",
+            var other => $"the language named \"{other}\"",
+        };
+        var style = business
+            ? "Use a formal, polite, professional business register without being servile."
+            : "Use natural, fluent everyday spoken language, never word-for-word translation.";
+        var warnings = new List<string>();
+        var parts = LetterText.Split(text.Replace("\r\n", "\n"));
+        var result = new StringBuilder();
+        for (int i = 0; i < parts.Count; i++)
+        {
+            if (string.IsNullOrWhiteSpace(parts[i])) continue;
+            status(parts.Count == 1 ? "翻譯中…" : $"翻譯第 {i + 1}/{parts.Count} 段…");
+            var reply = await chat.AskAsync(Rules,
+                $"Translate the following text into {target}. {style} Translate every sentence; add, omit or change "
+                + "nothing; keep numbers, dates, amounts, model numbers, units and proper names exactly; do not turn "
+                + "a negation or a non-guarantee into its opposite. Keep the paragraph structure. Output only the "
+                + "translation, with no comments.\n\n" + Tag("text", parts[i].Trim('\n')), ct);
+            if (reply.Truncated) warnings.Add($"第 {i + 1} 段：{Cut}");
+            if (result.Length > 0) result.Append("\n\n");
+            var part = StripTags(reply.Text);
+            result.Append(target == Chinese ? Tidy(part, parts[i]) : part);
+        }
+        var output = result.ToString();
+        warnings.AddRange(NumberCheck.Warnings("原文", text, "譯文", output));
+        if (target == Chinese) warnings.AddRange(DraftCheck.NotChinese("譯文", output));
+        return new TranslationResult(output, warnings);
     }
 
     private async Task<string> EnsureChineseAsync(string text, string label, List<string> warnings, CancellationToken ct)
