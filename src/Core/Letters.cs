@@ -348,7 +348,7 @@ public static class DraftCheck
 /// <summary>Who wrote the letter (the sender) and who it is addressed to (us). Empty when unknown.</summary>
 public sealed record Parties(string SenderName, string SenderCompany, string RecipientName, string RecipientCompany);
 
-public sealed record TranslationResult(string Text, List<string> Warnings);
+public sealed record TranslationResult(string Text, List<string> Warnings, string BackTranslation = "");
 public sealed record LetterAnalysis(string Translation, string Analysis, string Pending, List<string> Warnings);
 
 public sealed record LetterReply(
@@ -485,8 +485,30 @@ public sealed class LetterAssistant(ILetterChat chat, Func<string, string>? toTr
         }
         var output = result.ToString();
         warnings.AddRange(NumberCheck.Warnings("原文", text, "譯文", output));
-        if (target == Chinese) warnings.AddRange(DraftCheck.NotChinese("譯文", output));
-        return new TranslationResult(output, warnings);
+        if (target == Chinese)
+        {
+            warnings.AddRange(DraftCheck.NotChinese("譯文", output));
+            return new TranslationResult(output, warnings);
+        }
+        // For readers who cannot judge the foreign text: only the translation is sent back to Chinese.
+        var back = "";
+        status("回譯成中文供核對…");
+        try
+        {
+            var r = await chat.AskAsync(Rules,
+                $"Translate the following draft into {Chinese} as literally and completely as natural Chinese "
+                + "allows, so the reader can check exactly what it says. Keep exactly who does what to whom; "
+                + "never change the actor. Do not soften or improve it. Output only the translation.\n\n"
+                + Tag("draft", output), ct);
+            if (r.Truncated) warnings.Add("回譯被截斷，不完整。");
+            back = Tidy(StripTags(r.Text), output);
+            warnings.AddRange(NumberCheck.Warnings("譯文", output, "回譯", back));
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            warnings.Add("回譯失敗，無法核對：" + e.Message);
+        }
+        return new TranslationResult(output, warnings, back);
     }
 
     private async Task<string> EnsureChineseAsync(string text, string label, List<string> warnings, CancellationToken ct)

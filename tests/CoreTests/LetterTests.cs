@@ -68,7 +68,7 @@ static class LetterTests
         chat = new FakeChat((u, _) => u.StartsWith("Translate the following text") ? new ChatReply("We need 100 units of XR-200B.", false) : Good(u));
         var tr = await new LetterAssistant(chat).TranslateAsync("我們需要 100 台 XR-200B。", "英文", true, _ => { }, default);
         check("general translator returns text, asks for business style and finds no number problem",
-            tr.Text == "We need 100 units of XR-200B." && chat.Asked.Count == 1 && chat.Asked[0].Contains("into English")
+            tr.Text == "We need 100 units of XR-200B." && chat.Asked.Count == 2 && chat.Asked[0].Contains("into English") && tr.BackTranslation.Length > 0 && chat.Asked[1].Contains("never change")
             && chat.Asked[0].Contains("formal") && chat.Asked[0].Contains("furigana") && tr.Warnings.Count == 0);
 
         chat = new FakeChat((u, _) => Good(u));

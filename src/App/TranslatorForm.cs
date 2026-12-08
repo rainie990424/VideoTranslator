@@ -74,7 +74,7 @@ internal sealed class TranslatorForm : Form
         boxes.Controls.Add(Caption("譯文"), 1, 0);
         boxes.Controls.Add(_source, 0, 1);
         boxes.Controls.Add(_result, 1, 1);
-        _warnings.Height = 70;
+        _warnings.Height = 150;
         _warnings.Dock = DockStyle.Bottom;
         _warnings.ForeColor = Theme.Yellow;
         var foot = new Label
@@ -112,6 +112,9 @@ internal sealed class TranslatorForm : Form
         _copy.Enabled = !busy;
     }
 
+    private static bool IsEnglish(string language) =>
+        language.Trim().Equals("英文", StringComparison.Ordinal) || language.Trim().Equals("English", StringComparison.OrdinalIgnoreCase);
+
     internal void FillForTest(string text) => _source.Text = text;
     internal string ResultForTest() => _result.Text;
 
@@ -121,10 +124,13 @@ internal sealed class TranslatorForm : Form
         var text = _source.Text;
         if (string.IsNullOrWhiteSpace(text)) { _status.Text = "請先輸入要翻譯的文字。"; return; }
         ILetterChat? chat;
-        try { chat = _newChat(LetterModels.All[_model.SelectedIndex], false); }
+        // English is translated more reliably by gpt-oss-120b; the saved choice is not changed.
+        var model = IsEnglish(_language.Text) ? LetterModels.All.First(m => m.Id.Contains("gpt-oss")) : LetterModels.All[_model.SelectedIndex];
+        try { chat = _newChat(model, false); }
         catch (Exception e) { _status.Text = "無法開始：" + e.Message; return; }
         if (chat == null) return;
         try { CloudStore.LetterModel = LetterModels.All[_model.SelectedIndex]; } catch { }
+        if (IsEnglish(_language.Text)) _status.Text = "翻成英文自動使用 gpt-oss-120b，會比較慢。";
 
         var cts = _cts = new CancellationTokenSource();
         _result.Clear();
@@ -137,8 +143,10 @@ internal sealed class TranslatorForm : Form
                 s => { if (!IsDisposed) _status.Text = s; }, cts.Token);
             if (IsDisposed) return;
             _result.Text = Lines(r.Text);
-            _warnings.Text = Lines(r.Warnings.Count == 0 ? "・程式沒有發現數字或型號差異，內容仍請自己核對。"
-                : string.Join("\n", r.Warnings.Select(w => "・" + w)));
+            var notes = r.Warnings.Count == 0 ? "・程式沒有發現數字或型號差異，內容仍請自己核對。"
+                : string.Join("\n", r.Warnings.Select(w => "・" + w));
+            _warnings.Text = Lines(r.BackTranslation.Length == 0 ? notes
+                : "【譯文回譯成中文，請對照原文看意思有沒有跑掉】\n" + r.BackTranslation + "\n\n" + notes);
             _status.Text = "完成。";
         }
         catch (OperationCanceledException) { if (!IsDisposed) _status.Text = "已取消。"; }
