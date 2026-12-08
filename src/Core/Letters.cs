@@ -473,7 +473,10 @@ public sealed class LetterAssistant(ILetterChat chat, Func<string, string>? toTr
             var reply = await chat.AskAsync(Rules,
                 $"Translate the following text into {target}. {style} Translate every sentence; add, omit or change "
                 + "nothing; keep numbers, dates, amounts, model numbers, units and proper names exactly; do not turn "
-                + "a negation or a non-guarantee into its opposite. Keep the paragraph structure. Output only the "
+                + "a negation or a non-guarantee into its opposite. Do not add readings (furigana, pinyin, romaji), "
+                + "explanations, brackets or words that are not in the text, and do not add pronouns the text leaves out. "
+                + "Use idiomatic phrasing a native business writer would use, never a literal word-for-word rendering "
+                + "(for English avoid stiff phrases such as \"please trouble yourself\"). Keep the paragraph structure. Output only the "
                 + "translation, with no comments.\n\n" + Tag("text", parts[i].Trim('\n')), ct);
             if (reply.Truncated) warnings.Add($"第 {i + 1} 段：{Cut}");
             if (result.Length > 0) result.Append("\n\n");

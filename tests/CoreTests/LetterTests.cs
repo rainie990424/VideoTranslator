@@ -69,7 +69,7 @@ static class LetterTests
         var tr = await new LetterAssistant(chat).TranslateAsync("我們需要 100 台 XR-200B。", "英文", true, _ => { }, default);
         check("general translator returns text, asks for business style and finds no number problem",
             tr.Text == "We need 100 units of XR-200B." && chat.Asked.Count == 1 && chat.Asked[0].Contains("into English")
-            && chat.Asked[0].Contains("formal") && tr.Warnings.Count == 0);
+            && chat.Asked[0].Contains("formal") && chat.Asked[0].Contains("furigana") && tr.Warnings.Count == 0);
 
         chat = new FakeChat((u, _) => Good(u));
         await new LetterAssistant(chat).ReplyAsync(Letter, Notes, "英文", "", _ => { }, default, "Ann Lee\nZeta Works Ltd.");
