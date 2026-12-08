@@ -112,6 +112,9 @@ internal sealed class TranslatorForm : Form
         _copy.Enabled = !busy;
     }
 
+    internal void FillForTest(string text) => _source.Text = text;
+    internal string ResultForTest() => _result.Text;
+
     internal async Task TranslateAsync()
     {
         if (_cts != null) return;

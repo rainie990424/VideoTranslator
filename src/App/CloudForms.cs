@@ -17,15 +17,6 @@ internal static class CloudStore
 
     private static string LetterModelFile => Path.Combine(Dir, "letter-model.txt");
 
-    private static string SignatureFile => Path.Combine(Dir, "signature.txt");
-
-    /// <summary>Our own signature block for replies; plain text, never contains secrets.</summary>
-    public static string Signature
-    {
-        get => File.Exists(SignatureFile) ? File.ReadAllText(SignatureFile).Trim() : "";
-        set { Directory.CreateDirectory(Dir); File.WriteAllText(SignatureFile, value.Trim()); }
-    }
-
     public static CloudModel LetterModel
     {
         get => LetterModels.Find(File.Exists(LetterModelFile) ? File.ReadAllText(LetterModelFile).Trim() : null);
