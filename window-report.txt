@@ -1,0 +1,1 @@
+Window smoke test: running, title 'VideoTranslator 影音同步翻譯'

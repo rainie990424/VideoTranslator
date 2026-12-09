@@ -1,0 +1,6 @@
+  Determining projects to restore...
+  Restored D:\a\VideoTranslator\VideoTranslator\src\Core\VideoTranslator.Core.csproj (in 6.4 sec).
+  Restored D:\a\VideoTranslator\VideoTranslator\src\App\VideoTranslator.csproj (in 6.41 sec).
+  VideoTranslator.Core -> D:\a\VideoTranslator\VideoTranslator\src\Core\bin\Release\net10.0\VideoTranslator.Core.dll
+  VideoTranslator -> D:\a\VideoTranslator\VideoTranslator\src\App\bin\Release\net10.0-windows\win-x64\VideoTranslator.dll
+  VideoTranslator -> D:\a\VideoTranslator\VideoTranslator\dist\VideoTranslator\
