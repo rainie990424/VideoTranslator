@@ -58,6 +58,10 @@ Check("decoder loop collapsed", TextTools.CleanTranscript(string.Concat(Enumerab
 Check("normal repetition kept", TextTools.CleanTranscript("no no no") == "no no no");
 Check("whisper json", WhisperClient.Parse("{\"text\":\"สวัสดี\",\"language\":\"th\"}") == new Transcript("สวัสดี", "th"));
 
+var promptWithContext = LlamaTranslator.BuildPrompt("ไว้ที่หน้าประตู", new[] { "เดินออกมาจากโบท  =>  走出寺廟" });
+Check("subtitle prompt keeps context pairs and bans added words", promptWithContext.Contains("走出寺廟")
+    && promptWithContext.Contains("Do not add a person") && promptWithContext.Contains("（辨識不清）")
+    && LlamaTranslator.BuildPrompt("x", Array.Empty<string>()).Contains("Do not add a person"));
 Check("short audio uses the smaller window", WhisperClient.AudioContext(11 * 16000) == 768);
 Check("long audio keeps enough window", WhisperClient.AudioContext(20 * 16000) == 1128
     && WhisperClient.AudioContext(40 * 16000) == 1500);

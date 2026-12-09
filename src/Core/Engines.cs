@@ -72,12 +72,18 @@ public sealed class LlamaTranslator(HttpClient http, bool useContext = true) : I
     public static string BuildPrompt(string text, IReadOnlyList<string> context)
     {
         const string target = "Traditional Chinese (Taiwan, 台灣繁體中文用語)";
+        const string rules = "Rules: translate only what the segment says. Do not add a person (I, you, he, she) "
+            + "or any word that is not in the segment, and do not change who does what. Use the same Chinese term "
+            + "for the same word as in the earlier lines. The speech comes from automatic recognition and may "
+            + "contain mis-heard words: choose the meaning that fits the context. Only if the segment is "
+            + "meaningless even with the context, output exactly （辨識不清）. ";
         if (context.Count == 0)
-            return $"Translate the following segment into {target}, without additional explanation.\n\n{text}";
-        return "Context (earlier speech, for reference only, do not translate it):\n"
+            return $"Translate the following segment into {target}, without additional explanation. {rules}\n\n{text}";
+        return "Context (earlier speech with its translation, only so that names and terms stay consistent; "
+            + "never translate or repeat it):\n"
             + string.Join("\n", context)
             + $"\n\nUsing the context, translate only the following segment into {target}, "
-            + "without additional explanation.\n\n" + text;
+            + $"without additional explanation. {rules}\n\n" + text;
     }
 
     public async Task<string> TranslateAsync(string text, IReadOnlyList<string> context, CancellationToken ct)

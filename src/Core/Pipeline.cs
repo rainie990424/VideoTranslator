@@ -176,6 +176,9 @@ public sealed class Pipeline : IAsyncDisposable
                         watch.Start();
                         translation = _postProcess(await _translator.TranslateAsync(
                             item.Row.Original, context.ToArray(), ct));
+                        // If the model copied the "original  =>  translation" layout of the context, keep the last part.
+                        var arrow = translation.LastIndexOf("=>", StringComparison.Ordinal);
+                        if (arrow >= 0 && translation[(arrow + 2)..].Trim().Length > 0) translation = translation[(arrow + 2)..].Trim();
                     }
                     finally { _cpu.Release(); }
                 }
@@ -185,8 +188,9 @@ public sealed class Pipeline : IAsyncDisposable
                     Problem?.Invoke("有一句翻譯失敗：" + e.Message);
                     translation = "（翻譯失敗）";
                 }
-                context.Enqueue(item.Row.Original);
-                while (context.Count > 2) context.Dequeue();
+                context.Enqueue(translation.StartsWith('（') ? item.Row.Original
+                    : item.Row.Original + "  =>  " + translation);
+                while (context.Count > 3) context.Dequeue();
                 Updated?.Invoke(item.Row with
                 {
                     Translation = translation,
